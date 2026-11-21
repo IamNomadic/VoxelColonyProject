@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Unity.Profiling;
 using UnityEngine;
 
 public class VoxelTickManager : MonoBehaviour
@@ -11,8 +13,15 @@ public class VoxelTickManager : MonoBehaviour
     public int randomTicksPerChunk = 3;
     [Tooltip("How often (in simulation seconds) the tick cycle runs.")]
     public float tickRate = 1.0f;
+    [Min(0.1f)]
+    [Tooltip("Approximate main-thread time available each frame for random block ticks.")]
+    public float maxTickMsPerFrame = 2f;
 
     private float timer;
+    private readonly List<Chunk> tickChunks = new List<Chunk>();
+    private readonly System.Diagnostics.Stopwatch tickBudget = new System.Diagnostics.Stopwatch();
+    private int nextChunk;
+    private static readonly ProfilerMarker TickMarker = new ProfilerMarker("VoxelTickManager.RandomTickSlice");
 
     void Awake()
     {
@@ -27,54 +36,67 @@ public class VoxelTickManager : MonoBehaviour
     void Update()
     {
         if (world == null || world.IsGenerating) return;
-
-        // Ensure SimulationClock exists before using it to avoid startup order errors
-        if (SimulationClock.Instance == null) return;
-
-        // Use SimulationDeltaTime instead of standard Time.deltaTime
-        // When the game is paused, this adds 0, naturally freezing the tick cycle!
-        timer += SimulationClock.Instance.SimulationDeltaTime;
-
-        if (timer >= tickRate)
+        if (world.IsPlayerSpawnPending)
         {
+            tickChunks.Clear();
+            nextChunk = 0;
             timer = 0f;
-            DoRandomTicks();
+            return;
         }
+
+        if (SimulationClock.Instance == null || BlockManager.Instance == null) return;
+        float delta = SimulationClock.Instance.SimulationDeltaTime;
+        if (delta <= 0f) return;
+        timer += delta;
+        if (tickChunks.Count == 0)
+        {
+            if (timer < tickRate) return;
+            timer = 0f;
+            foreach (var chunk in world.ActiveChunks)
+                if (chunk != null && chunk.HasBlocks && chunk.MeshRevision > 0) tickChunks.Add(chunk);
+        }
+
+        using (TickMarker.Auto()) DoRandomTickSlice(BlockManager.Instance);
     }
 
-    void DoRandomTicks()
+    void DoRandomTickSlice(BlockManager manager)
     {
-        if (world.ActiveChunks == null) return;
-
-        foreach (var chunk in world.ActiveChunks)
+        tickBudget.Restart();
+        float budget = Mathf.Max(0.1f, maxTickMsPerFrame);
+        while (nextChunk < tickChunks.Count)
         {
-            if (chunk == null) continue;
-
-            for (int i = 0; i < randomTicksPerChunk; i++)
+            Chunk chunk = tickChunks[nextChunk++];
+            if (chunk != null && chunk.HasBlocks &&
+                world.GetChunkByCoord(chunk.chunkCoord.x, chunk.chunkCoord.y, chunk.chunkCoord.z) == chunk)
             {
-                // Pick a random block coordinate within the chunk
-                int x = Random.Range(0, Chunk.CHUNK_SIZE);
-                int y = Random.Range(0, Chunk.CHUNK_HEIGHT);
-                int z = Random.Range(0, Chunk.CHUNK_SIZE);
-
-                byte id = chunk.GetBlockID(x, y, z);
-                if (id == 0) continue;
-
-                BlockData block = BlockManager.Instance.GetBlockData(id);
-                if (block != null && block.isGrowable)
+                for (int i = 0; i < randomTicksPerChunk; i++)
                 {
-                    AttemptGrowth(chunk, x, y, z, block);
+                    int x = Random.Range(0, chunk.Size);
+                    int y = Random.Range(0, chunk.Size);
+                    int z = Random.Range(0, chunk.Size);
+                    byte id = chunk.GetBlockID(x, y, z);
+                    if (id == 0) continue;
+
+                    BlockData block = manager.GetBlockData(id);
+                    if (block != null && block.isGrowable) AttemptGrowth(chunk, x, y, z, block);
                 }
             }
+            if (tickBudget.Elapsed.TotalMilliseconds >= budget) break;
+        }
+
+        if (nextChunk == tickChunks.Count)
+        {
+            tickChunks.Clear();
+            nextChunk = 0;
         }
     }
 
     void AttemptGrowth(Chunk chunk, int lx, int ly, int lz, BlockData plant)
     {
         // Convert to absolute world coordinates
-        int wx = chunk.chunkCoord.x * Chunk.CHUNK_SIZE + lx;
-        int wy = ly;
-        int wz = chunk.chunkCoord.y * Chunk.CHUNK_SIZE + lz;
+        int wx = chunk.chunkCoord.x * chunk.Size + lx;
+        int wy = chunk.chunkCoord.y * chunk.Size + ly;
+        int wz = chunk.chunkCoord.z * chunk.Size + lz;
 
         // Roll probability
         if (Random.value > plant.growthChance) return;
@@ -88,8 +110,7 @@ public class VoxelTickManager : MonoBehaviour
                 if (soil != plant.growsOn) return;
             }
 
-            world.ModifyBlock(new Vector3(wx, wy, wz), null);
-            world.SpawnStructureRuntime(wx, wy + plant.growsIntoStructure.yOffset, wz, plant.growsIntoStructure);
+            world.TryGrowStructure(new Vector3Int(wx, wy, wz), plant.growsIntoStructure);
             return;
         }
 
@@ -119,7 +140,7 @@ public class VoxelTickManager : MonoBehaviour
             if (!validSoil) return;
 
             currentY = wy;
-            while (currentY < Chunk.CHUNK_HEIGHT - 1)
+            while (currentY < Chunk.WORLD_HEIGHT - 1)
             {
                 BlockData above = world.GetBlock(new Vector3(wx, currentY + 1, wz));
                 if (above == plant)

@@ -47,6 +47,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   data: {fileID: 11400000, guid: dcd398cb1e439ba41aaf6752203b98f2, type: 2}
+  miningPickup: 1
+  returnHomeWhenIdle: 1
 --- !u!136 &1069850721407928326
 CapsuleCollider:
   m_ObjectHideFlags: 0

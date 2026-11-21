@@ -2,10 +2,9 @@ using UnityEngine;
 
 public class JobDriver_Mine : JobDriver
 {
-    private float miningProgress = 0f;
-
     public override void Execute(float simDeltaTime)
     {
+        if (pawn.IsMoving) return;
         BlockData targetBlock = pawn.World.GetBlock(job.TargetGrid);
         if (targetBlock == null)
         {
@@ -15,18 +14,16 @@ public class JobDriver_Mine : JobDriver
 
         if (!VoxelPathHelper.IsAdjacent(pawn.LogicalGridPos, job.TargetGrid))
         {
-            if (pawn.IsMoving) return;
-
             if (currentPath == null)
             {
-                currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, 5000, true);
+                currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, 5000, true, pawn: pawn);
                 pathIndex = 0;
 
                 // If it returns empty/null, we walked as close as we could but are blocked by terrain
                 if (currentPath == null || currentPath.Count == 0)
                 {
                     job.FailCount++;
-                    if (job.FailCount < 10) pawn.JobTracker.QueueJob(job);
+                    if (job.WorkOrder == null && job.FailCount < 10) pawn.JobTracker.QueueJob(job);
                     IsFinished = true;
                     return;
                 }
@@ -35,7 +32,7 @@ public class JobDriver_Mine : JobDriver
             if (pathIndex < currentPath.Count)
             {
                 Vector3Int nextStep = currentPath[pathIndex];
-                if (VoxelPathHelper.IsWalkable(pawn.World, nextStep))
+                if (pawn.AllowsPathCell(nextStep) && VoxelPathHelper.IsWalkable(pawn.World, nextStep))
                 {
                     pawn.StartMovingTo(nextStep);
                     pathIndex++;
@@ -71,16 +68,21 @@ public class JobDriver_Mine : JobDriver
             }
         }
 
-        miningProgress += simDeltaTime * totalMiningSpeed;
+        if (job.MiningProgressBlock != targetBlock)
+        {
+            job.MiningProgressBlock = targetBlock;
+            job.MiningProgress = 0f;
+        }
+        job.MiningProgress += simDeltaTime * totalMiningSpeed;
 
-        if (miningProgress >= targetBlock.durability)
+        if (job.MiningProgress >= targetBlock.durability)
         {
             Vector3 spawnPos = new Vector3(job.TargetGrid.x + 0.5f, job.TargetGrid.y + 0.5f, job.TargetGrid.z + 0.5f);
             GameObject dropObj = new GameObject("Drop_" + targetBlock.blockName);
             VoxelItemDrop dropScript = dropObj.AddComponent<VoxelItemDrop>();
-            dropScript.Initialize(targetBlock, spawnPos, 1, -1);
-
             pawn.World.ModifyBlock(job.TargetGrid, null);
+            dropScript.Initialize(targetBlock, spawnPos, pawn.World, miner: pawn);
+            pawn.JobTracker.TrackMiningDrop(dropScript, job.MiningOrderId, job.WorkOrder);
 
             if (bestTool != null && bestTool.block.maxToolUses > 0)
             {

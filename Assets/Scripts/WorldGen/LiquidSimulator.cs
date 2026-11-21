@@ -50,7 +50,7 @@ public class LiquidSimulator : MonoBehaviour
     void Update()
     {
         // SAFETY: Do not simulate liquids while the world is still loading
-        if (world != null && world.IsGenerating) return;
+        if (world != null && (world.IsGenerating || world.IsPlayerSpawnPending)) return;
 
         timer += Time.deltaTime;
         if (timer > (1f / flowSpeed))
@@ -63,6 +63,26 @@ public class LiquidSimulator : MonoBehaviour
     }
 
     // --- SOURCE API ---
+    public void ResetWorldState()
+    {
+        activeNodes.Clear();
+        activeUnique.Clear();
+        inboxNodes.Clear();
+        inboxUnique.Clear();
+        dirtyChunks.Clear();
+        waterSources.Clear();
+        timer = 0f;
+    }
+
+    public void RegisterRestoredSources(Chunk chunk)
+    {
+        int size = chunk.Size;
+        for (int y = 0; y < size; y++)
+        for (int z = 0; z < size; z++)
+        for (int x = 0; x < size; x++)
+            if (chunk.GetBlock(x, y, z)?.isWaterSource == true) AddSource(chunk, x, y, z);
+    }
+
     public void AddSource(Chunk c, int x, int y, int z) { waterSources.Add(new SourceNode { c = c, x = x, y = y, z = z }); }
     public void RemoveSource(Chunk c, int x, int y, int z) { waterSources.RemoveAll(n => n.c == c && n.x == x && n.y == y && n.z == z); }
 
@@ -74,18 +94,17 @@ public class LiquidSimulator : MonoBehaviour
             var s = waterSources[i];
             if (s.c == null) { waterSources.RemoveAt(i); continue; }
 
-            int targetY = s.y - 1;
-            if (targetY >= 0)
+            if (GetNeighborBlock(s.c, s.x, s.y - 1, s.z, out Chunk belowChunk, out int targetX, out int targetY, out int targetZ))
             {
-                BlockData below = s.c.GetBlock(s.x, targetY, s.z);
-                byte levelBelow = s.c.GetFluidLevel(s.x, targetY, s.z);
+                BlockData below = belowChunk.GetBlock(targetX, targetY, targetZ);
+                byte levelBelow = belowChunk.GetFluidLevel(targetX, targetY, targetZ);
 
                 if (below == null || (below.isLiquid && levelBelow < 255))
                 {
-                    if (below == null) s.c.SetBlock(s.x, targetY, s.z, waterReference, true);
-                    s.c.SetFluidLevel(s.x, targetY, s.z, 255);
-                    WakeUpArea(s.c, s.x, targetY, s.z);
-                    if (!dirtyChunks.Contains(s.c)) dirtyChunks.Add(s.c);
+                    if (below == null) belowChunk.SetBlock(targetX, targetY, targetZ, waterReference, true);
+                    belowChunk.SetFluidLevel(targetX, targetY, targetZ, 255);
+                    WakeUpArea(belowChunk, targetX, targetY, targetZ);
+                    if (!dirtyChunks.Contains(belowChunk)) dirtyChunks.Add(belowChunk);
                 }
             }
         }
@@ -194,7 +213,6 @@ public class LiquidSimulator : MonoBehaviour
         }
 
         // 1. GRAVITY
-        if (y > 0)
         {
             if (GetNeighborBlock(chunk, x, y - 1, z, out Chunk belowC, out int bx, out int by, out int bz))
             {
@@ -367,21 +385,25 @@ public class LiquidSimulator : MonoBehaviour
 
     bool GetNeighborBlock(Chunk currentChunk, int x, int y, int z, out Chunk targetChunk, out int targetX, out int targetY, out int targetZ)
     {
+        int size = currentChunk.Size;
         targetChunk = currentChunk;
         targetX = x; targetY = y; targetZ = z;
-        if (y < 0 || y >= Chunk.CHUNK_HEIGHT) return false;
-        if (x >= 0 && x < Chunk.CHUNK_SIZE && z >= 0 && z < Chunk.CHUNK_SIZE) return true;
+        int worldY = currentChunk.chunkCoord.y * size + y;
+        if (worldY < 0 || worldY >= Chunk.WORLD_HEIGHT) return false;
+        if (x >= 0 && x < size && y >= 0 && y < size && z >= 0 && z < size) return true;
 
-        Vector2Int currentCoord = currentChunk.chunkCoord;
-        int nextCX = currentCoord.x; int nextCZ = currentCoord.y;
-        if (x < 0) { nextCX--; targetX = Chunk.CHUNK_SIZE - 1; }
-        else if (x >= Chunk.CHUNK_SIZE) { nextCX++; targetX = 0; }
-        if (z < 0) { nextCZ--; targetZ = Chunk.CHUNK_SIZE - 1; }
-        else if (z >= Chunk.CHUNK_SIZE) { nextCZ++; targetZ = 0; }
+        Vector3Int currentCoord = currentChunk.chunkCoord;
+        int nextCX = currentCoord.x; int nextCY = currentCoord.y; int nextCZ = currentCoord.z;
+        if (x < 0) { nextCX--; targetX = size - 1; }
+        else if (x >= size) { nextCX++; targetX = 0; }
+        if (y < 0) { nextCY--; targetY = size - 1; }
+        else if (y >= size) { nextCY++; targetY = 0; }
+        if (z < 0) { nextCZ--; targetZ = size - 1; }
+        else if (z >= size) { nextCZ++; targetZ = 0; }
 
         if (world != null)
         {
-            targetChunk = world.GetChunkByCoord(nextCX, nextCZ);
+            targetChunk = world.GetChunkByCoord(nextCX, nextCY, nextCZ);
             return targetChunk != null;
         }
         return false;

@@ -20,13 +20,15 @@ MonoBehaviour:
   blockScale: {x: 1, y: 1, z: 1}
   isLiquid: 0
   maxToolUses: 0
-  durability: 0.5
+  durability: 1
   toolType: 0
   toolSpeedMultiplier: 2
   preferredTool: 3
   requiresPreferredToolToDrop: 0
-  height: 1
+  boundsMin: {x: 0, y: 0, z: 0}
+  boundsMax: {x: 1, y: 1, z: 1}
   isTransparent: 0
+  cullSameTransparent: 0
   voxelModel: {fileID: 0}
   textureLayout: 0
   mainUV: {x: 0, y: 1}

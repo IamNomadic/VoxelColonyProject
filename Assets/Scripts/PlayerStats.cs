@@ -22,7 +22,7 @@ public class PlayerStats : MonoBehaviour
 
     public static event Action OnPlayerDamaged;
 
-    private void Start()
+    private void Awake()
     {
         OutOfHunger = false;
         _invincibilityTime = invincibilityTime;
@@ -32,7 +32,7 @@ public class PlayerStats : MonoBehaviour
 
     public void Update()
     {
-        if (SimulationClock.Instance == null || dead) return;
+        if (GameModeController.IsWorldPauseOpen || SimulationClock.Instance == null || dead) return;
 
         float simDelta = SimulationClock.Instance.SimulationDeltaTime;
 
@@ -44,7 +44,7 @@ public class PlayerStats : MonoBehaviour
         if (HungerTickTime >= HungerTickTimeGate)
         {
             HungerTickTime = 0;
-            CurrentHunger--;
+            CurrentHunger = Mathf.Max(0, CurrentHunger - 1);
             if (Starving)
             {
                 TakeDamage(1);
@@ -73,6 +73,29 @@ public class PlayerStats : MonoBehaviour
     }
 
     public void RefreshHud() { OnPlayerDamaged?.Invoke(); }
+
+    public ColonySave.Vitals CaptureState() => new ColonySave.Vitals
+    {
+        health = CurrentHealth, maxHealth = MaxHealth, hunger = CurrentHunger, maxHunger = MaxHunger,
+        hungerInterval = HungerTickTimeGate, hungerTimer = HungerTickTime, invulnerability = _invincibilityTime,
+        invulnerabilityDuration = invincibilityTime, dead = dead, targetable = targetable
+    };
+
+    public void RestoreState(ColonySave.Vitals state)
+    {
+        if (state == null || state.maxHealth <= 0) return;
+        CurrentHealth = state.health;
+        MaxHealth = state.maxHealth;
+        CurrentHunger = state.hunger;
+        MaxHunger = state.maxHunger;
+        HungerTickTimeGate = state.hungerInterval;
+        HungerTickTime = state.hungerTimer;
+        _invincibilityTime = state.invulnerability;
+        invincibilityTime = state.invulnerabilityDuration;
+        dead = state.dead;
+        targetable = state.targetable;
+        OutOfHunger = Starving = CurrentHunger <= 0;
+    }
 
     public void TakeDamage(int damage)
     {

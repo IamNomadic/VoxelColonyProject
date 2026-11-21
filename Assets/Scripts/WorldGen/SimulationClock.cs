@@ -45,10 +45,10 @@ public class SimulationClock : MonoBehaviour
 
     private void Update()
     {
-        HandleInput();
+        if (!GameModeController.IsWorldPauseOpen) HandleInput();
 
         // Calculate the current frame's simulation delta based on the speed multiplier
-        SimulationDeltaTime = Time.deltaTime * (float)currentSpeed;
+        SimulationDeltaTime = GameModeController.IsWorldPauseOpen ? 0f : Time.deltaTime * (float)currentSpeed;
 
         // Accumulate total simulation time
         SimulationTime += SimulationDeltaTime;
@@ -83,5 +83,12 @@ public class SimulationClock : MonoBehaviour
     public Speed GetCurrentSpeed()
     {
         return currentSpeed;
+    }
+
+    public void RestoreState(float time, Speed speed)
+    {
+        SimulationTime = time;
+        SimulationDeltaTime = 0f;
+        SetSpeed(speed);
     }
 }

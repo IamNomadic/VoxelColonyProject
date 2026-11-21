@@ -20,7 +20,7 @@ MonoBehaviour:
   blockScale: {x: 1, y: 1, z: 1}
   isLiquid: 0
   maxToolUses: 0
-  durability: 1
+  durability: 2
   toolType: 0
   toolSpeedMultiplier: 2
   preferredTool: 2

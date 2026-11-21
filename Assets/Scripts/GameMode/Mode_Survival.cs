@@ -30,6 +30,15 @@ public class Mode_Survival : IGameMode
         move.obeysSimulationClock = true;
     }
 
+    public ColonySave.Item CaptureCursorItem() => ColonySave.Item.Capture(mouseItem);
+
+    public void RestoreCursorItem(ColonySave.Item item)
+    {
+        if (item == null || string.IsNullOrEmpty(item.block) || item.count <= 0) return;
+        mouseItem = item.Restore();
+        ToggleInventory();
+    }
+
     public void OnEnter()
     {
         ResetMining();
@@ -120,7 +129,7 @@ public class Mode_Survival : IGameMode
                             GameObject dropObj = new GameObject("Drop_" + targetBlock.blockName);
                             VoxelItemDrop dropScript = dropObj.AddComponent<VoxelItemDrop>();
 
-                            dropScript.Initialize(targetBlock, spawnPos, 1, -1);
+                            dropScript.Initialize(targetBlock, spawnPos, ctrl.world);
 
                             ctrl.world.ModifyBlock(breakPosFloat, null);
                             ResetMining();
@@ -187,30 +196,13 @@ public class Mode_Survival : IGameMode
 
         GameObject dropObj = new GameObject("Drop_" + block.blockName);
         VoxelItemDrop dropScript = dropObj.AddComponent<VoxelItemDrop>();
-        dropScript.Initialize(block, spawnPos, count, durability);
-
-        dropObj.GetComponent<Rigidbody>().AddForce(ctrl.mainCamera.transform.forward * 6f, ForceMode.Impulse);
+        dropScript.Initialize(block, spawnPos, ctrl.world, count, durability,
+            launchVelocity: ctrl.mainCamera.transform.forward * 12f);
     }
 
     public void OnGUI()
     {
-        if (ctrl.stats != null)
-        {
-            GUI.color = new Color(0, 0, 0, 0.6f);
-            GUI.DrawTexture(new Rect(10, 10, 200, 70), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            GUI.Label(new Rect(20, 20, 300, 30), $"<b><color=#ff5555>♥ Health:</color></b> {ctrl.stats.CurrentHealth} / {ctrl.stats.MaxHealth}");
-            GUI.Label(new Rect(20, 45, 300, 30), $"<b><color=#ffaa00>🍖 Hunger:</color></b> {ctrl.stats.CurrentHunger} / {ctrl.stats.MaxHunger}");
-        }
-
-        if (ctrl.PossessedPawn != null)
-        {
-            GUI.color = new Color(0, 0, 0, 0.6f);
-            GUI.DrawTexture(new Rect(10, 90, 240, 30), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(20, 95, 230, 25), $"Controlling: <color=cyan>{ctrl.PossessedPawn.name}</color> <b>[F] Eject</b>");
-        }
+        DrawSurvivalStatus();
 
         if (showInventory)
         {
@@ -218,7 +210,7 @@ public class Mode_Survival : IGameMode
             return;
         }
 
-        float slotSize = 48f;
+        float slotSize = Mathf.Min(48f, Mathf.Max(20f, (Screen.width - 72f) / 9f));
         float spacing = 4f;
         float hotbarWidth = (9 * slotSize) + (8 * spacing);
         float startX = (Screen.width - hotbarWidth) / 2f;
@@ -232,12 +224,17 @@ public class Mode_Survival : IGameMode
         {
             Rect r = new Rect(startX + i * (slotSize + spacing), startY, slotSize, slotSize);
             DrawSlot(27 + i, r);
+            GUI.Label(new Rect(r.x + 3, r.y + 1, 18, 18), (i + 1).ToString());
         }
 
         InventorySlot activeSlot = ctrl.inventory[27 + ctrl.currentSlotIndex];
         string blockName = !activeSlot.IsEmpty ? activeSlot.block.blockName : "";
         GUIStyle centerText = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 16, fontStyle = FontStyle.Bold };
         GUI.Label(new Rect(startX, startY - 30, hotbarWidth, 30), $"<color=white>{blockName}</color>", centerText);
+
+        GUIStyle hintStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 12 };
+        GUI.Label(new Rect(startX, startY - 50, hotbarWidth, 20), "E / Tab: inventory  |  Q: drop  |  1-9 / scroll: select", hintStyle);
+        GUI.Label(new Rect(startX, startY - 70, hotbarWidth, 20), "LMB: mine  |  RMB: place", hintStyle);
 
         if (miningTarget.HasValue && miningProgress > 0f)
         {
@@ -255,6 +252,40 @@ public class Mode_Survival : IGameMode
                 GUI.color = Color.white;
             }
         }
+    }
+
+    private void DrawSurvivalStatus()
+    {
+        float height = ctrl.stats != null ? 92f : 30f;
+        if (ctrl.PossessedPawn != null) height += 23f;
+        GUI.color = new Color(0.06f, 0.08f, 0.1f, 0.88f);
+        GUI.DrawTexture(new Rect(10, 10, 240, height), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+
+        GUIStyle heading = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 14 };
+        GUI.Label(new Rect(20, 15, 220, 22), "SURVIVAL", heading);
+        if (ctrl.stats != null)
+        {
+            DrawStatBar(new Rect(20, 39, 220, 20), "Health", ctrl.stats.CurrentHealth, ctrl.stats.MaxHealth, new Color(0.75f, 0.2f, 0.2f));
+            DrawStatBar(new Rect(20, 65, 220, 20), "Hunger", ctrl.stats.CurrentHunger, ctrl.stats.MaxHunger, new Color(0.78f, 0.48f, 0.13f));
+        }
+
+        if (ctrl.PossessedPawn != null)
+        {
+            float labelY = ctrl.stats != null ? 92f : 30f;
+            GUI.Label(new Rect(20, labelY, 220, 22), $"Controlling: {ctrl.PossessedPawn.name}  [F] Eject");
+        }
+    }
+
+    private void DrawStatBar(Rect rect, string label, int current, int maximum, Color color)
+    {
+        GUI.color = new Color(0.15f, 0.16f, 0.18f, 1f);
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        float fraction = maximum > 0 ? Mathf.Clamp01((float)current / maximum) : 0f;
+        GUI.color = color;
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * fraction, rect.height), Texture2D.whiteTexture);
+        GUI.color = Color.white;
+        GUI.Label(new Rect(rect.x + 5, rect.y, rect.width - 10, rect.height), $"{label}  {current} / {maximum}");
     }
 
     private void DrawMinecraftInventory()
@@ -392,29 +423,36 @@ public class Mode_Survival : IGameMode
             }
         }
 
+        DrawInventorySlot(rect, renderBlock, renderCount, renderDur, index == 27 + ctrl.currentSlotIndex);
+    }
+
+    internal static void DrawInventorySlot(Rect rect, BlockData block, int count, int durability, bool highlighted)
+    {
+        Color previous = GUI.color;
         GUI.color = new Color(0.2f, 0.2f, 0.2f, 1f);
         GUI.DrawTexture(rect, Texture2D.whiteTexture);
         GUI.color = Color.white;
 
-        if (index == 27 + ctrl.currentSlotIndex)
+        if (highlighted)
         {
             GUI.color = new Color(1, 1, 0, 0.4f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = Color.white;
         }
 
-        if (renderBlock != null && renderCount > 0)
+        if (block != null && count > 0)
         {
-            Rect iconRect = new Rect(rect.x + 8, rect.y + 8, rect.width - 16, rect.height - 16);
-            GUI.color = renderBlock.blockColor;
+            float inset = rect.width / 6f;
+            Rect iconRect = new Rect(rect.x + inset, rect.y + inset, rect.width - 2 * inset, rect.height - 2 * inset);
+            GUI.color = block.blockColor;
             GUI.DrawTexture(iconRect, Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            if (renderBlock.maxToolUses > 0)
+            if (block.maxToolUses > 0)
             {
-                float durPct = (float)renderDur / renderBlock.maxToolUses;
-                Rect bg = new Rect(rect.x + 4, rect.y + rect.height - 8, rect.width - 8, 4);
-                Rect fg = new Rect(rect.x + 4, rect.y + rect.height - 8, (rect.width - 8) * durPct, 4);
+                float durPct = Mathf.Clamp01((float)durability / block.maxToolUses);
+                Rect bg = new Rect(rect.x + inset * 0.5f, rect.yMax - inset, rect.width - inset, inset * 0.5f);
+                Rect fg = new Rect(bg.x, bg.y, bg.width * durPct, bg.height);
 
                 GUI.color = Color.black;
                 GUI.DrawTexture(bg, Texture2D.whiteTexture);
@@ -422,13 +460,17 @@ public class Mode_Survival : IGameMode
                 GUI.DrawTexture(fg, Texture2D.whiteTexture);
                 GUI.color = Color.white;
             }
-            else if (renderCount > 1)
+            else if (count > 1)
             {
-                GUIStyle textStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.LowerRight, fontSize = 14, fontStyle = FontStyle.Bold };
-                GUI.Label(rect, $"<color=yellow>{renderCount}</color>", textStyle);
+                slotCountStyle ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.LowerRight, fontStyle = FontStyle.Bold };
+                slotCountStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(rect.width * 14f / 48f), 9, 14);
+                GUI.Label(rect, $"<color=yellow>{count}</color>", slotCountStyle);
             }
         }
+        GUI.color = previous;
     }
+
+    private static GUIStyle slotCountStyle;
 
     private void DoClick(int index, int button)
     {

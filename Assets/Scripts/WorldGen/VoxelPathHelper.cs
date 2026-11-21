@@ -1,9 +1,16 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 public static class VoxelPathHelper
 {
     private const int MaxFallDistance = 32;
+    private static readonly Collider[] pawnColliderBuffer = new Collider[32];
+    private static readonly Vector3Int[] pathDirections =
+    {
+        Vector3Int.forward, Vector3Int.back, Vector3Int.left, Vector3Int.right
+    };
+    private static readonly HashSet<Vector3Int> noOccupiedPawns = new HashSet<Vector3Int>();
 
     private class PathNode
     {
@@ -11,7 +18,7 @@ public static class VoxelPathHelper
         public PathNode parent;
         public int gCost;
         public int hCost;
-        public int fCost => gCost + hCost;
+        public int fCost { get { return gCost + hCost; } }
     }
 
     public static bool IsWalkable(VoxelWorld world, Vector3 targetPos, bool checkPawns = true)
@@ -24,10 +31,17 @@ public static class VoxelPathHelper
         if (checkPawns)
         {
             Vector3 checkCenter = feetPos + new Vector3(0.5f, 1.0f, 0.5f);
-            Collider[] hits = Physics.OverlapBox(checkCenter, new Vector3(0.3f, 0.8f, 0.3f));
-            foreach (var hit in hits)
+            int hitCount = Physics.OverlapBoxNonAlloc(checkCenter, new Vector3(0.3f, 0.8f, 0.3f), pawnColliderBuffer);
+            Collider[] hits = pawnColliderBuffer;
+            if (hitCount == pawnColliderBuffer.Length)
             {
-                if (hit.GetComponentInParent<Pawn>() != null) return false;
+                hits = Physics.OverlapBox(checkCenter, new Vector3(0.3f, 0.8f, 0.3f));
+                hitCount = hits.Length;
+            }
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                if (hits[i].GetComponentInParent<Pawn>() != null) return false;
             }
 
             foreach (var pawn in Pawn.ActivePawns)
@@ -40,18 +54,50 @@ public static class VoxelPathHelper
     }
 
     // --- A* PATHFINDING WITH PARTIAL PATH SUPPORT ---
-    public static List<Vector3Int> FindPath(VoxelWorld world, Vector3Int start, Vector3Int target, int maxSearch = 5000, bool stopAdjacent = false, bool avoidSelf = false)
+    public static List<Vector3Int> FindPath(VoxelWorld world, Vector3Int start, Vector3Int target, int maxSearch = 5000, bool stopAdjacent = false, bool avoidSelf = false, bool checkPawns = true, Pawn pawn = null)
     {
-        List<Vector3Int> path = new List<Vector3Int>();
-        HashSet<Vector3Int> occupiedPawns = GetPawnPositions();
+        return Search(world, start,
+            cell => stopAdjacent ? IsAdjacent(cell, target, avoidSelf) : cell == target,
+            cell => GetDist(cell, target), maxSearch, checkPawns, pawn, allowPartial: true);
+    }
 
-        if (start == target) return path;
-        if (stopAdjacent && IsAdjacent(start, target, avoidSelf)) return path;
+    public static List<Vector3Int> FindPathToZone(Pawn pawn, PawnZone zone)
+    {
+        return Search(pawn.World, pawn.LogicalGridPos, zone.Contains, zone.DistanceTo,
+            5000, true, pawn, allowPartial: true);
+    }
+
+    internal static bool CanReachForTrade(Vector3Int from, Vector3Int to)
+        => Mathf.Abs(from.x - to.x) + Mathf.Abs(from.z - to.z) == 1 && Mathf.Abs(from.y - to.y) <= 1;
+
+    internal static List<Vector3Int> FindTradePath(Pawn pawn, Vector3Int target)
+        => Search(pawn.World, pawn.LogicalGridPos, cell => CanReachForTrade(cell, target),
+            cell => Mathf.Max(0, GetDist(cell, target) - 2), 5000, true, pawn, allowPartial: false);
+
+    internal static List<Vector3Int> FindPathIntoAllowedArea(Pawn pawn)
+        => Search(pawn.World, pawn.LogicalGridPos, pawn.AllowsPathCell, pawn.DistanceToAllowedArea,
+            5000, true, pawn, allowPartial: true, enteringAllowedArea: true);
+
+    public static List<Vector3Int> FindPickupPath(Pawn pawn, Vector3 position, Predicate<Vector3> canCollectFrom = null)
+    {
+        return Search(pawn.World, pawn.LogicalGridPos,
+            cell => VoxelItemDrop.IsInPickupRange(pawn.GetVisualPosition(cell), position) &&
+                    (canCollectFrom == null || canCollectFrom(pawn.GetVisualPosition(cell))),
+            cell => Mathf.Max(0, Mathf.FloorToInt(Vector3.Distance(pawn.GetVisualPosition(cell), position) - VoxelItemDrop.PickupRadius)),
+            5000, true, pawn, allowPartial: false);
+    }
+
+    private static List<Vector3Int> Search(VoxelWorld world, Vector3Int start, Predicate<Vector3Int> isGoal,
+        Func<Vector3Int, int> distance, int maxSearch, bool checkPawns, Pawn pawn, bool allowPartial,
+        bool enteringAllowedArea = false)
+    {
+        if (isGoal(start) && (pawn == null || pawn.AllowsPathCell(start))) return new List<Vector3Int>();
+        HashSet<Vector3Int> occupiedPawns = checkPawns ? GetPawnPositions() : noOccupiedPawns;
 
         HashSet<Vector3Int> closed = new HashSet<Vector3Int>();
         Dictionary<Vector3Int, PathNode> open = new Dictionary<Vector3Int, PathNode>();
 
-        PathNode startNode = new PathNode { pos = start, gCost = 0, hCost = GetDist(start, target), parent = null };
+        PathNode startNode = new PathNode { pos = start, gCost = 0, hCost = distance(start) * 10, parent = null };
         open.Add(start, startNode);
 
         // Keep track of the node closest to the target in case we run out of search iterations
@@ -78,7 +124,7 @@ public static class VoxelPathHelper
             }
 
             // Check Win Condition (We made it all the way!)
-            if ((!stopAdjacent && current.pos == target) || (stopAdjacent && IsAdjacent(current.pos, target, avoidSelf)))
+            if (current != startNode && isGoal(current.pos))
             {
                 return RetracePath(startNode, current);
             }
@@ -87,12 +133,12 @@ public static class VoxelPathHelper
             closed.Add(current.pos);
 
             // Get Neighbors
-            Vector3Int[] dirs = { Vector3Int.forward, Vector3Int.back, Vector3Int.left, Vector3Int.right };
             bool canStepUp = world.GetBlock(current.pos + (Vector3Int.up * 2)) == null; // Head clearance to jump
 
-            foreach (var d in dirs)
+            foreach (var d in pathDirections)
             {
                 Vector3Int basePos = current.pos + d;
+                if (pawn != null && !pawn.AllowsPathCell(basePos, enteringAllowedArea)) continue;
                 Vector3Int actualPos = basePos;
                 bool valid = false;
 
@@ -108,7 +154,7 @@ public static class VoxelPathHelper
 
                 if (!valid || closed.Contains(actualPos)) continue;
 
-                int moveCost = current.gCost + 10;
+                int moveCost = current.gCost + 10 + (pawn != null ? pawn.ZonePathCost(actualPos) : 0);
                 if (actualPos.y > current.pos.y)
                 {
                     moveCost += 5;
@@ -121,7 +167,7 @@ public static class VoxelPathHelper
 
                 if (!open.TryGetValue(actualPos, out PathNode neighborNode))
                 {
-                    neighborNode = new PathNode { pos = actualPos, parent = current, gCost = moveCost, hCost = GetDist(actualPos, target) };
+                    neighborNode = new PathNode { pos = actualPos, parent = current, gCost = moveCost, hCost = distance(actualPos) * 10 };
                     open.Add(actualPos, neighborNode);
                 }
                 else if (moveCost < neighborNode.gCost)
@@ -134,7 +180,7 @@ public static class VoxelPathHelper
 
         // OUT OF RESOURCES OR NO PATH. 
         // If we found a node closer than where we started, return a partial path to that node.
-        if (closestNode != startNode)
+        if (allowPartial && closestNode != startNode)
         {
             return RetracePath(startNode, closestNode);
         }

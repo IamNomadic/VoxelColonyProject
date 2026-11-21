@@ -7,9 +7,11 @@ public class PlayerMovement : MonoBehaviour
     public Transform externalCamera;
     public Vector3 cameraLocalOffset = new Vector3(0f, 1.6f, 0f);
 
-    [Header("Universal Movement Settings")]
+    [Header("Survival Movement Settings")]
     public float moveSpeed = 6f;
     public float sprintMultiplier = 1.5f;
+    [Min(0.01f)] public float walkAcceleration = 36f;
+    [Min(0.01f)] public float walkDeceleration = 30f;
 
     [Header("Simulation Integration")]
     public bool obeysSimulationClock = false; // NEW: Determines if we use real-time or sim-time
@@ -19,6 +21,9 @@ public class PlayerMovement : MonoBehaviour
     public float gravity = -20f;
 
     [Header("Creative Settings (Flight)")]
+    [Tooltip("Horizontal movement speed in commander, builder, and scanner modes.")]
+    public float flyMoveSpeed = 6f;
+    public float flySprintMultiplier = 1.5f;
     public float verticalFlySpeed = 8f;
 
     [Header("Look Settings")]
@@ -35,15 +40,23 @@ public class PlayerMovement : MonoBehaviour
     public bool isFlying { get; private set; }
     private Rigidbody rb;
     private CharacterController charCtrl;
+    private GameModeController gameMode;
     private float yaw;
     private float pitch;
     private Vector3 desiredVelocity;
+    private Vector3 walkVelocity;
     private float verticalVelocity = 0f;
 
     public bool InputLocked { get; set; } = false;
+    internal bool TextInputFocused { get; set; }
+    internal bool AutomaticMouseLook { get; set; } = true;
+    internal VoxelWorld CommanderFlightWorld { get; set; }
+    internal Vector3 CameraPosition => transform.position + CameraOffset;
+    private Vector3 CameraOffset => Quaternion.Euler(0f, yaw, 0f) * cameraLocalOffset;
 
     void Awake()
     {
+        gameMode = GetComponent<GameModeController>();
         if (externalCamera == null && Camera.main != null) externalCamera = Camera.main.transform;
 
         if (externalCamera != null)
@@ -77,25 +90,57 @@ public class PlayerMovement : MonoBehaviour
     {
         isFlying = state;
         if (charCtrl != null) charCtrl.enabled = !isFlying;
+        walkVelocity = Vector3.zero;
         verticalVelocity = 0f;
+    }
+
+    public void Teleport(Vector3 position)
+    {
+        transform.position = position;
+        rb.position = position;
+        desiredVelocity = Vector3.zero;
+        walkVelocity = Vector3.zero;
+        verticalVelocity = 0f;
+        Physics.SyncTransforms();
+    }
+
+    public void RestoreLook(Quaternion rotation)
+    {
+        var angles = rotation.eulerAngles;
+        yaw = angles.y;
+        pitch = angles.x > 180f ? angles.x - 360f : angles.x;
+        if (externalCamera != null) externalCamera.rotation = rotation;
+        if (!isFlying) transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+    }
+
+    internal void FocusCamera(Vector3 position, Quaternion rotation)
+    {
+        RestoreLook(rotation);
+        Teleport(position - CameraOffset);
+        if (externalCamera != null) externalCamera.position = position;
     }
 
     void Update()
     {
-        if (CommandConsole.IsOpen) return;
-        if (InputLocked)
+        if (CommandConsole.IsOpen)
+        {
+            walkVelocity = Vector3.zero;
+            return;
+        }
+        if (InputLocked || TextInputFocused)
         {
             desiredVelocity = Vector3.zero;
+            walkVelocity = Vector3.zero;
             return;
         }
 
-        HandleLook(); // Look is always real-time so the mouse doesn't feel broken
+        if (AutomaticMouseLook) HandleLook();
 
         if (isFlying) HandleFlyMove();
         else HandleWalkMove();
     }
 
-    void HandleLook()
+    internal void HandleLook()
     {
         float mx = Input.GetAxis("Mouse X");
         float my = Input.GetAxis("Mouse Y") * (invertY ? 1f : -1f);
@@ -115,7 +160,7 @@ public class PlayerMovement : MonoBehaviour
         float strafeInput = Input.GetAxisRaw("Horizontal");
         float up = (Input.GetKey(KeyCode.Space) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftControl) ? 1f : 0f);
 
-        float currentSpeed = Input.GetKey(KeyCode.LeftShift) ? moveSpeed * sprintMultiplier : moveSpeed;
+        float currentSpeed = Input.GetKey(KeyCode.LeftShift) ? flyMoveSpeed * flySprintMultiplier : flyMoveSpeed;
 
         Vector3 camForward = externalCamera.forward;
         Vector3 camRight = externalCamera.right;
@@ -132,6 +177,7 @@ public class PlayerMovement : MonoBehaviour
         float dt = (obeysSimulationClock && SimulationClock.Instance != null)
             ? SimulationClock.Instance.SimulationDeltaTime
             : Time.deltaTime;
+        if (dt <= 0f) return;
 
         float forwardInput = Input.GetAxisRaw("Vertical");
         float strafeInput = Input.GetAxisRaw("Horizontal");
@@ -143,25 +189,55 @@ public class PlayerMovement : MonoBehaviour
         camForward.y = 0f; camRight.y = 0f;
         camForward.Normalize(); camRight.Normalize();
 
-        Vector3 moveDir = (camForward * forwardInput + camRight * strafeInput).normalized * currentSpeed;
+        Vector3 targetVelocity = (camForward * forwardInput + camRight * strafeInput).normalized * currentSpeed;
+        float rate = targetVelocity == Vector3.zero || targetVelocity.sqrMagnitude < walkVelocity.sqrMagnitude
+            ? walkDeceleration
+            : walkAcceleration;
+        walkVelocity = Vector3.MoveTowards(walkVelocity, targetVelocity, rate * dt);
 
         if (charCtrl.isGrounded)
         {
             verticalVelocity = -2f;
-            // Prevent jumping if paused
-            if (dt > 0 && Input.GetKeyDown(KeyCode.Space)) verticalVelocity = jumpSpeed;
+            if (Input.GetKeyDown(KeyCode.Space)) verticalVelocity = jumpSpeed;
         }
         else
         {
             verticalVelocity += gravity * dt;
         }
 
-        moveDir.y = verticalVelocity;
-
-        // This will equal 0 movement if the simulation is paused!
-        if (charCtrl.enabled) charCtrl.Move(moveDir * dt);
+        if (charCtrl.enabled) MoveWalking((walkVelocity + Vector3.up * verticalVelocity) * dt);
 
         rb.position = transform.position;
+    }
+
+    private void MoveWalking(Vector3 displacement)
+    {
+        Pawn pawn = gameMode != null ? gameMode.PossessedPawn : null;
+        if (pawn == null || !pawn.HasAllowedZones)
+        {
+            charCtrl.Move(displacement);
+            return;
+        }
+
+        int steps = Mathf.Max(1, Mathf.CeilToInt(new Vector2(displacement.x, displacement.z).magnitude / 0.45f));
+        Vector3 step = displacement / steps;
+        for (int i = 0; i < steps; i++)
+        {
+            Vector3 start = transform.position;
+            bool inside = pawn.DistanceToAllowedArea(Vector3Int.FloorToInt(start)) == 0;
+            Vector3 move = step;
+            if (inside && pawn.DistanceToAllowedArea(Vector3Int.FloorToInt(start + move)) > 0)
+                move = Vector3.up * step.y;
+            charCtrl.Move(move);
+            // Collision sliding can change the endpoint even when the requested move stays inside.
+            Vector3 end = transform.position;
+            if (inside && pawn.DistanceToAllowedArea(Vector3Int.FloorToInt(end)) > 0)
+            {
+                charCtrl.enabled = false;
+                transform.position = new Vector3(start.x, end.y, start.z);
+                charCtrl.enabled = true;
+            }
+        }
     }
 
     void FixedUpdate()
@@ -179,6 +255,11 @@ public class PlayerMovement : MonoBehaviour
                     finalPos = rb.position + displacement;
             }
 
+            if (CommanderFlightWorld != null && finalPos != rb.position)
+            {
+                Vector3 offset = CameraOffset;
+                finalPos = CommanderFlightWorld.ClipCameraMove(rb.position + offset, finalPos + offset) - offset;
+            }
             rb.MovePosition(finalPos);
             rb.MoveRotation(Quaternion.Euler(0f, yaw, 0f));
         }
@@ -186,6 +267,6 @@ public class PlayerMovement : MonoBehaviour
 
     void LateUpdate()
     {
-        if (externalCamera != null) externalCamera.position = transform.position + Quaternion.Euler(0f, yaw, 0f) * cameraLocalOffset;
+        if (externalCamera != null) externalCamera.position = CameraPosition;
     }
 }

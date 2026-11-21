@@ -28,21 +28,26 @@ public class StructureGroupSO : ScriptableObject
     }
 
     // Helper: Pick a random structure based on weight
-    public StructureDataSO GetRandomStructure()
+    public StructureDataSO GetRandomStructure() => PickStructure(Random.value);
+
+    public StructureDataSO PickStructure(float roll)
     {
         if (structures == null || structures.Count == 0) return null;
 
         float totalWeight = 0;
-        foreach (var s in structures) totalWeight += s.weight;
+        foreach (var s in structures)
+            if (s != null && s.structure != null && s.weight > 0) totalWeight += s.weight;
+        if (totalWeight <= 0) return null;
 
-        float roll = Random.Range(0, totalWeight);
-        float current = 0;
-
+        float remaining = Mathf.Clamp01(roll) * totalWeight;
+        StructureDataSO last = null;
         foreach (var s in structures)
         {
-            current += s.weight;
-            if (roll <= current) return s.structure;
+            if (s == null || s.structure == null || s.weight <= 0) continue;
+            last = s.structure;
+            remaining -= s.weight;
+            if (remaining <= 0) return last;
         }
-        return structures[0].structure;
+        return last;
     }
 }

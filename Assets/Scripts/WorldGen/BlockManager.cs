@@ -126,6 +126,15 @@ public class BlockManager : MonoBehaviour
 
     public BlockData GetBlockData(byte id) { return (id == 0) ? null : idToBlock[id]; }
 
+    public BlockData FindByKey(string key) => nameToId.TryGetValue(key, out byte id) ? GetBlockData(id) : null;
+
+    public string[] CaptureBlockKeys()
+    {
+        var keys = new string[256];
+        foreach (var entry in nameToId) keys[entry.Value] = entry.Key;
+        return keys;
+    }
+
     public byte GetBlockId(BlockData data)
     {
         if (data == null) return 0;

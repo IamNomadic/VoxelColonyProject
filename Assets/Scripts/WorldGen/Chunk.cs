@@ -15,11 +15,16 @@ public class MeshData
 public class Chunk : MonoBehaviour
 {
     public const int CHUNK_SIZE = 16;
-    public const int CHUNK_HEIGHT = 128;
+    public const int CHUNK_HEIGHT = CHUNK_SIZE;
+    public const int WORLD_HEIGHT = 256;
 
-    private byte[] blocks = new byte[CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE];
-    private byte[] fluidLevels = new byte[CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE];
-    private short[] waterBodyIDs = new short[CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE];
+    public int Size { get; private set; } = CHUNK_SIZE;
+    internal int MeshRevision { get; private set; }
+    private byte[] blocks;
+    private byte[] fluidLevels;
+    private short[] waterBodyIDs;
+    private int blockCount;
+    internal bool HasBlocks => blockCount > 0;
 
     private MeshData terrainMesh = new MeshData();       // Layer 1: Solid
     private MeshData transparentMesh = new MeshData();   // Layer 2: Cutout (Leaves/Cacti)
@@ -37,7 +42,8 @@ public class Chunk : MonoBehaviour
     private MeshFilter liquidFilter;
     private MeshRenderer liquidRenderer;
 
-    public Vector2Int chunkCoord;
+    public Vector3Int chunkCoord;
+    public VoxelWorld world;
     public bool isModified = false;
 
     public class ChunkSaveData
@@ -49,12 +55,16 @@ public class Chunk : MonoBehaviour
 
     public ChunkSaveData GetSaveData()
     {
+        if (blocks == null) InitializeStorage(Size);
         return new ChunkSaveData { blocks = (byte[])blocks.Clone(), fluidLevels = (byte[])fluidLevels.Clone(), waterBodyIDs = (short[])waterBodyIDs.Clone() };
     }
 
     public void LoadSaveData(ChunkSaveData data)
     {
         blocks = (byte[])data.blocks.Clone(); fluidLevels = (byte[])data.fluidLevels.Clone(); waterBodyIDs = (short[])data.waterBodyIDs.Clone(); isModified = true;
+        blockCount = 0;
+        foreach (byte id in blocks)
+            if (id != 0) blockCount++;
     }
 
     void Awake()
@@ -62,50 +72,42 @@ public class Chunk : MonoBehaviour
         // 1. Solid Layer setup
         terrainFilter = GetComponent<MeshFilter>();
         terrainCollider = GetComponent<MeshCollider>();
-        if (GetComponent<MeshRenderer>() == null) gameObject.AddComponent<MeshRenderer>();
+    }
 
-        // 2. Transparent Layer setup
-        transparentObj = new GameObject("TransparentLayer");
-        transparentObj.transform.parent = transform;
-        transparentObj.transform.localPosition = Vector3.zero;
-        transparentFilter = transparentObj.AddComponent<MeshFilter>();
-        transparentRenderer = transparentObj.AddComponent<MeshRenderer>();
-        transparentCollider = transparentObj.AddComponent<MeshCollider>();
-
-        // 3. Liquid Layer setup
-        liquidObj = new GameObject("LiquidLayer");
-        liquidObj.transform.parent = transform;
-        liquidObj.transform.localPosition = Vector3.zero;
-        liquidFilter = liquidObj.AddComponent<MeshFilter>();
-        liquidRenderer = liquidObj.AddComponent<MeshRenderer>();
-
-        for (int i = 0; i < waterBodyIDs.Length; i++) waterBodyIDs[i] = -1;
+    internal void InitializeStorage(int size)
+    {
+        Size = size;
+        int volume = size * size * size;
+        blocks = new byte[volume];
+        blockCount = 0;
+        fluidLevels = new byte[volume];
+        waterBodyIDs = new short[volume];
+        System.Array.Fill(waterBodyIDs, (short)-1);
     }
 
     void Start()
     {
+        if (blocks == null) InitializeStorage(Size);
         if (BlockManager.Instance != null)
         {
             // Using sharedMaterial for better performance in a voxel game
             GetComponent<MeshRenderer>().sharedMaterial = BlockManager.Instance.worldMaterial;
-            transparentRenderer.sharedMaterial = BlockManager.Instance.transparentMaterial != null ? BlockManager.Instance.transparentMaterial : BlockManager.Instance.worldMaterial;
-            liquidRenderer.sharedMaterial = BlockManager.Instance.worldMaterial;
         }
     }
 
-    int GetIndex(int x, int y, int z) { return x + (z << 4) + (y << 8); }
+    int GetIndex(int x, int y, int z) { return x + Size * (z + Size * y); }
 
-    public byte GetBlockID(int x, int y, int z) { if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return 0; return blocks[GetIndex(x, y, z)]; }
+    public byte GetBlockID(int x, int y, int z) { if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return 0; return blocks[GetIndex(x, y, z)]; }
     public BlockData GetBlock(int x, int y, int z) { return BlockManager.Instance.GetBlockData(GetBlockID(x, y, z)); }
-    public byte GetFluidLevel(int x, int y, int z) { if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return 0; return fluidLevels[GetIndex(x, y, z)]; }
-    public void SetFluidLevel(int x, int y, int z, byte level) { if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return; fluidLevels[GetIndex(x, y, z)] = level; isModified = true; }
-    public short GetBodyID(int x, int y, int z) { if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return -1; return waterBodyIDs[GetIndex(x, y, z)]; }
-    public void SetBodyID(int x, int y, int z, short id) { if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return; waterBodyIDs[GetIndex(x, y, z)] = id; isModified = true; }
+    public byte GetFluidLevel(int x, int y, int z) { if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return 0; return fluidLevels[GetIndex(x, y, z)]; }
+    public void SetFluidLevel(int x, int y, int z, byte level) { if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return; fluidLevels[GetIndex(x, y, z)] = level; isModified = true; }
+    public short GetBodyID(int x, int y, int z) { if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return -1; return waterBodyIDs[GetIndex(x, y, z)]; }
+    public void SetBodyID(int x, int y, int z, short id) { if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return; waterBodyIDs[GetIndex(x, y, z)] = id; isModified = true; }
     public void WakeNeighbors(int x, int y, int z) { LiquidSimulator.Instance?.WakeUpArea(this, x, y, z); }
 
     public void SetBlock(int x, int y, int z, BlockData block, bool isSimulation = false)
     {
-        if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return;
+        if (x < 0 || x >= Size || y < 0 || y >= Size || z < 0 || z >= Size) return;
 
         int index = GetIndex(x, y, z);
         byte prevID = blocks[index];
@@ -119,6 +121,8 @@ public class Chunk : MonoBehaviour
             if (prevData != null && prevData.isWaterSource) LiquidSimulator.Instance?.RemoveSource(this, x, y, z);
         }
 
+        if (prevID == 0 && newID != 0) blockCount++;
+        else if (prevID != 0 && newID == 0) blockCount--;
         blocks[index] = newID; waterBodyIDs[index] = -1; isModified = true;
 
         if (!isSimulation) { if (block == null) fluidLevels[index] = 0; else if (block.isLiquid) fluidLevels[index] = 255; else fluidLevels[index] = 255; }
@@ -133,13 +137,18 @@ public class Chunk : MonoBehaviour
         terrainMesh.Clear();
         transparentMesh.Clear();
         liquidMesh.Clear();
+        if (!HasBlocks)
+        {
+            UpdateMeshes();
+            return;
+        }
         BlockManager mgr = BlockManager.Instance;
 
-        for (int x = 0; x < CHUNK_SIZE; x++)
+        for (int y = 0; y < Size; y++)
         {
-            for (int y = 0; y < CHUNK_HEIGHT; y++)
+            for (int z = 0; z < Size; z++)
             {
-                for (int z = 0; z < CHUNK_SIZE; z++)
+                for (int x = 0; x < Size; x++)
                 {
                     byte id = blocks[GetIndex(x, y, z)];
                     if (id == 0) continue;
@@ -166,13 +175,8 @@ public class Chunk : MonoBehaviour
 
                     if (block.isLiquid)
                     {
-                        bool hasLiquidAbove = false;
-                        if (y < CHUNK_HEIGHT - 1)
-                        {
-                            byte aboveID = blocks[GetIndex(x, y + 1, z)];
-                            BlockData aboveData = mgr.GetBlockData(aboveID);
-                            if (aboveData != null && aboveData.isLiquid) hasLiquidAbove = true;
-                        }
+                        BlockData aboveData = GetNeighborBlock(x, y + 1, z);
+                        bool hasLiquidAbove = aboveData != null && aboveData.isLiquid;
                         bMax.y = hasLiquidAbove ? 1.0f : (float)fluidLevels[GetIndex(x, y, z)] / 255f;
                         bMin.y = 0f;
                     }
@@ -250,19 +254,16 @@ public class Chunk : MonoBehaviour
         if (faceDir == Vector3.forward && bMax.z < 1.0f) return true;
         if (faceDir == Vector3.back && bMin.z > 0.0f) return true;
 
-        if (x < 0 || x >= CHUNK_SIZE || y < 0 || y >= CHUNK_HEIGHT || z < 0 || z >= CHUNK_SIZE) return true;
-
-        int index = GetIndex(x, y, z);
-        byte id = blocks[index];
-        if (id == 0) return true;
-
-        BlockData neighbor = BlockManager.Instance.GetBlockData(id);
+        BlockData neighbor = GetNeighborBlock(x, y, z);
+        if (neighbor == null) return true;
+        int index = x >= 0 && x < Size && y >= 0 && y < Size && z >= 0 && z < Size
+            ? GetIndex(x, y, z) : -1;
 
         if (myBlock.isLiquid)
         {
             if (neighbor.isLiquid)
             {
-                float nHeight = (float)fluidLevels[index] / 255f;
+                float nHeight = (float)(index >= 0 ? fluidLevels[index] : 255) / 255f;
                 if (nHeight >= bMax.y - 0.01f) return false;
                 return true;
             }
@@ -297,6 +298,17 @@ public class Chunk : MonoBehaviour
         }
 
         return true;
+    }
+
+    BlockData GetNeighborBlock(int x, int y, int z)
+    {
+        if (x >= 0 && x < Size && y >= 0 && y < Size && z >= 0 && z < Size)
+            return BlockManager.Instance.GetBlockData(blocks[GetIndex(x, y, z)]);
+        if (world == null) return null;
+        int worldX = chunkCoord.x * Size + x;
+        int worldY = chunkCoord.y * Size + y;
+        int worldZ = chunkCoord.z * Size + z;
+        return world.GetBlock(new Vector3(worldX, worldY, worldZ));
     }
 
     void AddFace(MeshData target, Vector3 pos, Vector3 dir, BlockData block, Vector3 bMin, Vector3 bMax)
@@ -342,23 +354,94 @@ public class Chunk : MonoBehaviour
 
     public void UpdateMeshes()
     {
-        // 1. Solid Terrain
-        Mesh tMesh = terrainFilter.sharedMesh;
-        if (tMesh == null) { tMesh = new Mesh(); terrainFilter.sharedMesh = tMesh; }
-        tMesh.Clear(); tMesh.SetVertices(terrainMesh.vertices); tMesh.SetTriangles(terrainMesh.triangles, 0); tMesh.SetUVs(0, terrainMesh.uvs); tMesh.SetColors(terrainMesh.colors); tMesh.RecalculateNormals();
-        if (tMesh.vertexCount > 0) { terrainCollider.sharedMesh = null; terrainCollider.sharedMesh = tMesh; } else terrainCollider.sharedMesh = null;
+        ApplyMeshLayer(terrainFilter, terrainCollider, terrainMesh);
 
-        // 2. Transparent / Cutout Terrain
-        Mesh transpMesh = transparentFilter.sharedMesh;
-        if (transpMesh == null) { transpMesh = new Mesh(); transparentFilter.sharedMesh = transpMesh; }
-        transpMesh.Clear(); transpMesh.SetVertices(transparentMesh.vertices); transpMesh.SetTriangles(transparentMesh.triangles, 0); transpMesh.SetUVs(0, transparentMesh.uvs); transpMesh.SetColors(transparentMesh.colors); transpMesh.RecalculateNormals();
+        if (transparentFilter == null && transparentMesh.vertices.Count > 0)
+        {
+            transparentObj = new GameObject("TransparentLayer");
+            transparentObj.transform.SetParent(transform, false);
+            transparentFilter = transparentObj.AddComponent<MeshFilter>();
+            transparentRenderer = transparentObj.AddComponent<MeshRenderer>();
+            transparentCollider = transparentObj.AddComponent<MeshCollider>();
+            var manager = BlockManager.Instance;
+            if (manager != null)
+                transparentRenderer.sharedMaterial = manager.transparentMaterial != null ? manager.transparentMaterial : manager.worldMaterial;
+        }
+        if (transparentFilter != null) ApplyMeshLayer(transparentFilter, transparentCollider, transparentMesh);
 
-        // Fix: Apply Physics Collision to Transparent Mesh Layer!
-        if (transpMesh.vertexCount > 0) { transparentCollider.sharedMesh = null; transparentCollider.sharedMesh = transpMesh; } else transparentCollider.sharedMesh = null;
+        if (liquidFilter == null && liquidMesh.vertices.Count > 0)
+        {
+            liquidObj = new GameObject("LiquidLayer");
+            liquidObj.transform.SetParent(transform, false);
+            liquidFilter = liquidObj.AddComponent<MeshFilter>();
+            liquidRenderer = liquidObj.AddComponent<MeshRenderer>();
+            if (BlockManager.Instance != null) liquidRenderer.sharedMaterial = BlockManager.Instance.worldMaterial;
+        }
+        if (liquidFilter != null) ApplyMeshLayer(liquidFilter, null, liquidMesh);
+        MeshRevision++;
+    }
 
-        // 3. Liquid
-        Mesh lMesh = liquidFilter.sharedMesh;
-        if (lMesh == null) { lMesh = new Mesh(); liquidFilter.sharedMesh = lMesh; }
-        lMesh.Clear(); lMesh.SetVertices(liquidMesh.vertices); lMesh.SetTriangles(liquidMesh.triangles, 0); lMesh.SetUVs(0, liquidMesh.uvs); lMesh.SetColors(liquidMesh.colors); lMesh.RecalculateNormals();
+    private static void ApplyMeshLayer(MeshFilter filter, MeshCollider collider, MeshData data)
+    {
+        Mesh mesh = filter.sharedMesh;
+        if (data.vertices.Count == 0)
+        {
+            if (collider != null) collider.sharedMesh = null;
+            if (mesh != null && mesh.vertexCount > 0) mesh.Clear();
+            return;
+        }
+        if (collider != null) collider.sharedMesh = null;
+        if (mesh == null) filter.sharedMesh = mesh = new Mesh();
+        ApplyMeshData(mesh, data);
+        if (collider != null) collider.sharedMesh = mesh;
+    }
+
+    internal Mesh CreateAreaTintMesh(string areaName, Vector3Int min, Vector3Int max, bool footprint)
+    {
+        var vertices = new List<Vector3>();
+        var triangles = new List<int>();
+        Vector3Int origin = chunkCoord * Size;
+        var source = terrainMesh;
+        // Terrain meshing emits four vertices and six indices per visible face.
+        for (int face = 0, index = 0; index < source.triangles.Count; face += 4, index += 6)
+        {
+            Vector3 a = source.vertices[face];
+            Vector3 b = source.vertices[source.triangles[index + 1]];
+            Vector3 c = source.vertices[source.triangles[index + 2]];
+            Vector3 normal = Vector3.Cross(b - a, c - a).normalized;
+            Vector3 center = (a + source.vertices[face + 1] + source.vertices[face + 2] + source.vertices[face + 3]) * 0.25f;
+            // Step inside the face to identify its owning block at voxel boundaries.
+            Vector3Int cell = origin + Vector3Int.FloorToInt(center - normal * 0.001f);
+            if (cell.x < min.x || cell.x > max.x || cell.z < min.z || cell.z > max.z ||
+                (!footprint && (cell.y < min.y || cell.y > max.y))) continue;
+
+            int first = vertices.Count;
+            for (int i = 0; i < 4; i++) vertices.Add(source.vertices[face + i] + normal * 0.002f);
+            for (int i = 0; i < 6; i++) triangles.Add(first + source.triangles[index + i] - face);
+        }
+        if (vertices.Count == 0) return null;
+
+        var mesh = new Mesh { name = areaName, hideFlags = HideFlags.HideAndDontSave };
+        mesh.indexFormat = vertices.Count > ushort.MaxValue
+            ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+        var colors = new Color32[vertices.Count];
+        for (int i = 0; i < colors.Length; i++) colors[i] = new Color32(255, 255, 255, 255);
+        mesh.SetVertices(vertices);
+        mesh.colors32 = colors;
+        mesh.SetTriangles(triangles, 0);
+        return mesh;
+    }
+
+    static void ApplyMeshData(Mesh mesh, MeshData data)
+    {
+        mesh.Clear();
+        mesh.indexFormat = data.vertices.Count > ushort.MaxValue
+            ? UnityEngine.Rendering.IndexFormat.UInt32
+            : UnityEngine.Rendering.IndexFormat.UInt16;
+        mesh.SetVertices(data.vertices);
+        mesh.SetTriangles(data.triangles, 0);
+        mesh.SetUVs(0, data.uvs);
+        mesh.SetColors(data.colors);
+        mesh.RecalculateNormals();
     }
 }

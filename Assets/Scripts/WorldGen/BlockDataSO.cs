@@ -37,6 +37,10 @@ public class BlockData : ScriptableObject
     [Tooltip("Time in seconds to break the block in Survival Mode. -1 = indestructible. Auto-defaults to 1 if set to 0.")]
     public float durability = 0.5f;
 
+    [Header("Crafting Station")]
+    [Tooltip("0 = not a station; positive values are the maximum recipe tier.")]
+    [Min(0)] public int craftingTier;
+
     [Header("Tool Settings (If this item IS a tool)")]
     public ToolType toolType = ToolType.None;
     [Tooltip("How much faster this tool breaks its preferred blocks (e.g. 2 = twice as fast)")]

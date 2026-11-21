@@ -1,43 +1,66 @@
 
+using System.Collections.Generic;
 using UnityEngine;
 
 public class VoxelItemDrop : MonoBehaviour
 {
+    public const float PickupRadius = 1.5f;
+    private static readonly HashSet<VoxelItemDrop> activeDrops = new HashSet<VoxelItemDrop>();
+    public static IEnumerable<VoxelItemDrop> ActiveDrops => activeDrops;
+    public VoxelWorld World => world;
+    public Pawn Miner => miner;
+
+    private void OnEnable() => activeDrops.Add(this);
+    private void OnDisable() => activeDrops.Remove(this);
+    private static readonly Collider[] pickupColliderBuffer = new Collider[16];
+    private static readonly Dictionary<BlockData, DropVisualData> dropVisuals = new Dictionary<BlockData, DropVisualData>();
+    // Created lazily: Unity forbids constructing MaterialPropertyBlock in a MonoBehaviour static initializer.
+    private static MaterialPropertyBlock dropMaterialProperties;
+
+    private sealed class DropVisualData
+    {
+        public Mesh mesh;
+        public Material material;
+    }
+
     public BlockData blockData;
     public int itemCount = 1;
     public int currentDurability = 0;
 
     private Transform visualTransform;
-    private Rigidbody rb;
-    private BoxCollider col;
+    private VoxelWorld world;
+    private Vector3 velocity;
+    private float restHeight;
+    private Pawn miner;
+    public bool IsSettled { get; private set; }
+    public bool IsReady => IsSettled && itemCount > 0 && IsTerrainLoaded(transform.position) &&
+        SimulationClock.Instance != null &&
+        SimulationClock.Instance.SimulationTime >= spawnTime + 0.5f;
 
     private float spawnTime;
-    private Vector3 savedVelocity;
-    private bool isPhysicsPaused = false;
 
-    public void Initialize(BlockData data, Vector3 spawnPos, int count = 1, int durability = -1)
+    public void Initialize(BlockData data, Vector3 spawnPos, VoxelWorld world, int count = 1,
+        int durability = -1, Pawn miner = null, Vector3 launchVelocity = default)
     {
         blockData = data;
         itemCount = count;
         transform.position = spawnPos;
 
-        spawnTime = SimulationClock.Instance.SimulationTime;
+        this.world = world;
+        this.miner = miner;
+        velocity = launchVelocity;
+        spawnTime = SimulationClock.Instance != null ? SimulationClock.Instance.SimulationTime : 0f;
 
         if (durability == -1 && data.maxToolUses > 0) currentDurability = data.maxToolUses;
         else currentDurability = durability == -1 ? 0 : durability;
 
-        rb = gameObject.AddComponent<Rigidbody>();
-        rb.mass = 0.5f;
-        rb.linearDamping = 1f;
-        rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
-        rb.constraints = RigidbodyConstraints.FreezeRotation;
-
-        col = gameObject.AddComponent<BoxCollider>();
-        col.size = new Vector3(0.25f, 0.25f, 0.25f);
         gameObject.layer = 2; // Ignore Raycast
 
         GameObject visuals = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        Destroy(visuals.GetComponent<Collider>());
+        Collider visualCollider = visuals.GetComponent<Collider>();
+        visualCollider.enabled = false;
+        Destroy(visualCollider);
+        visuals.layer = gameObject.layer;
 
         visualTransform = visuals.transform;
         visualTransform.SetParent(transform);
@@ -46,105 +69,255 @@ public class VoxelItemDrop : MonoBehaviour
         Vector3 extents = data.boundsMax - data.boundsMin;
         float scale = 0.25f + (Mathf.Clamp(count, 1, 64) / 64f) * 0.15f;
         visualTransform.localScale = new Vector3(scale * extents.x, scale * extents.y, scale * extents.z);
+        restHeight = visualTransform.localScale.y * 0.5f + 0.1f;
 
         MeshFilter mf = visuals.GetComponent<MeshFilter>();
-        if (mf != null && mf.mesh != null)
-        {
-            Mesh m = mf.mesh;
-            Color[] colors = new Color[m.vertices.Length];
-
-            Color c = data.tintWithBlockColor ? data.blockColor : Color.white;
-            if (c.a == 0) c.a = 1f;
-
-            for (int i = 0; i < colors.Length; i++) colors[i] = c;
-            m.colors = colors;
-
-            Vector2[] uvs = m.uv;
-            Vector3[] normals = m.normals;
-            float uvSz = 1f / BlockManager.Instance.atlasGridSize;
-
-            for (int i = 0; i < uvs.Length; i++)
-            {
-                Vector3 norm = new Vector3(Mathf.Round(normals[i].x), Mathf.Round(normals[i].y), Mathf.Round(normals[i].z));
-                Vector2 gridUV = data.GetUV(norm);
-                Vector2 atlasUV = new Vector2(gridUV.x * uvSz, gridUV.y * uvSz);
-
-                float localU = uvs[i].x;
-                float localV = uvs[i].y;
-
-                if (Mathf.Abs(norm.y) > 0.5f) { localU = Mathf.Lerp(data.boundsMin.x, data.boundsMax.x, uvs[i].x); localV = Mathf.Lerp(data.boundsMin.z, data.boundsMax.z, uvs[i].y); }
-                else if (Mathf.Abs(norm.z) > 0.5f) { localU = Mathf.Lerp(data.boundsMin.x, data.boundsMax.x, uvs[i].x); localV = Mathf.Lerp(data.boundsMin.y, data.boundsMax.y, uvs[i].y); }
-                else { localU = Mathf.Lerp(data.boundsMin.z, data.boundsMax.z, uvs[i].x); localV = Mathf.Lerp(data.boundsMin.y, data.boundsMax.y, uvs[i].y); }
-
-                uvs[i] = new Vector2(atlasUV.x + (localU * uvSz), atlasUV.y + (localV * uvSz));
-            }
-            m.uv = uvs;
-        }
-
         MeshRenderer rend = visuals.GetComponent<MeshRenderer>();
-        Material mat = null;
-
-        if (data.blockMaterial != null) mat = new Material(data.blockMaterial);
-        else if (data.isTransparent && BlockManager.Instance != null && BlockManager.Instance.transparentMaterial != null) mat = new Material(BlockManager.Instance.transparentMaterial);
-        else if (BlockManager.Instance != null && BlockManager.Instance.worldMaterial != null) mat = new Material(BlockManager.Instance.worldMaterial);
-        else
+        if (mf != null && rend != null)
         {
-            Shader urpShader = Shader.Find("Universal Render Pipeline/Lit");
-            mat = urpShader != null ? new Material(urpShader) : new Material(Shader.Find("Standard"));
+            if (!dropVisuals.TryGetValue(data, out DropVisualData visual))
+            {
+                visual = CreateDropVisual(data, mf);
+                dropVisuals.Add(data, visual);
+            }
+            else
+            {
+                mf.sharedMesh = visual.mesh;
+            }
+
+            rend.sharedMaterial = visual.material;
+            if (dropMaterialProperties == null) dropMaterialProperties = new MaterialPropertyBlock();
+            dropMaterialProperties.Clear();
+            Color color = data.tintWithBlockColor ? data.blockColor : Color.white;
+            if (color.a == 0) color.a = 1f;
+            if (visual.material.HasProperty("_BaseColor")) dropMaterialProperties.SetColor("_BaseColor", color);
+            if (visual.material.HasProperty("_Color")) dropMaterialProperties.SetColor("_Color", color);
+            rend.SetPropertyBlock(dropMaterialProperties);
         }
 
-        Color matColor = data.tintWithBlockColor ? data.blockColor : Color.white;
-        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", matColor);
-        if (mat.HasProperty("_Color")) mat.SetColor("_Color", matColor);
-        rend.material = mat;
+    }
 
-        if (SimulationClock.Instance != null) SimulationClock.Instance.OnSpeedChanged += HandleSpeedChange;
+    private static DropVisualData CreateDropVisual(BlockData data, MeshFilter meshFilter)
+    {
+        Mesh mesh = meshFilter.mesh;
+        Color color = data.tintWithBlockColor ? data.blockColor : Color.white;
+        if (color.a == 0) color.a = 1f;
+
+        Color[] colors = new Color[mesh.vertexCount];
+        for (int i = 0; i < colors.Length; i++) colors[i] = color;
+        mesh.colors = colors;
+
+        Vector2[] uvs = mesh.uv;
+        Vector3[] normals = mesh.normals;
+        float uvSize = BlockManager.Instance != null ? 1f / BlockManager.Instance.atlasGridSize : 1f;
+
+        for (int i = 0; i < uvs.Length; i++)
+        {
+            Vector3 normal = new Vector3(
+                Mathf.Round(normals[i].x), Mathf.Round(normals[i].y), Mathf.Round(normals[i].z));
+            Vector2 gridUv = data.GetUV(normal);
+            Vector2 atlasUv = new Vector2(gridUv.x * uvSize, gridUv.y * uvSize);
+
+            float localU = uvs[i].x;
+            float localV = uvs[i].y;
+            if (Mathf.Abs(normal.y) > 0.5f)
+            {
+                localU = Mathf.Lerp(data.boundsMin.x, data.boundsMax.x, uvs[i].x);
+                localV = Mathf.Lerp(data.boundsMin.z, data.boundsMax.z, uvs[i].y);
+            }
+            else if (Mathf.Abs(normal.z) > 0.5f)
+            {
+                localU = Mathf.Lerp(data.boundsMin.x, data.boundsMax.x, uvs[i].x);
+                localV = Mathf.Lerp(data.boundsMin.y, data.boundsMax.y, uvs[i].y);
+            }
+            else
+            {
+                localU = Mathf.Lerp(data.boundsMin.z, data.boundsMax.z, uvs[i].x);
+                localV = Mathf.Lerp(data.boundsMin.y, data.boundsMax.y, uvs[i].y);
+            }
+
+            uvs[i] = new Vector2(atlasUv.x + localU * uvSize, atlasUv.y + localV * uvSize);
+        }
+        mesh.uv = uvs;
+        meshFilter.sharedMesh = mesh;
+
+        BlockManager manager = BlockManager.Instance;
+        Material material = data.blockMaterial;
+        if (material == null && manager != null)
+            material = data.isTransparent && manager.transparentMaterial != null
+                ? manager.transparentMaterial
+                : manager.worldMaterial;
+        if (material == null)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Standard");
+            material = new Material(shader);
+        }
+
+        return new DropVisualData { mesh = mesh, material = material };
     }
 
     void Update()
     {
-        if (SimulationClock.Instance == null) return;
+        if (GameModeController.IsWorldPauseOpen || SimulationClock.Instance == null) return;
+        if (!IsTerrainLoaded(transform.position)) return;
+        float deltaTime = SimulationClock.Instance.SimulationDeltaTime;
+        if (deltaTime <= 0f) return;
+        UpdateMotion(deltaTime);
         if (visualTransform != null)
         {
-            visualTransform.Rotate(Vector3.up, 90f * SimulationClock.Instance.SimulationDeltaTime, Space.World);
+            visualTransform.Rotate(Vector3.up, 90f * deltaTime, Space.World);
             float newY = Mathf.Sin((SimulationClock.Instance.SimulationTime - spawnTime) * 3f) * 0.1f;
             visualTransform.localPosition = new Vector3(0, newY, 0);
         }
 
-        // --- NEW PICKUP LOGIC ---
-        // Prevents instant pickup by the miner, gives it a 0.5s grace period
-        if (SimulationClock.Instance.SimulationTime > spawnTime + 0.5f)
+        if (!IsReady) return;
+        int hitCount = Physics.OverlapSphereNonAlloc(transform.position, PickupRadius, pickupColliderBuffer);
+        Collider[] hits = pickupColliderBuffer;
+        if (hitCount == pickupColliderBuffer.Length)
         {
-            Collider[] hits = Physics.OverlapSphere(transform.position, 1.5f);
-            foreach (var hit in hits)
-            {
-                // Check if it's the Ghost Player
-                GameModeController playerCtrl = hit.GetComponentInParent<GameModeController>();
-                if (playerCtrl != null)
-                {
-                    playerCtrl.AddItem(blockData, itemCount, currentDurability);
-                    Destroy(gameObject);
-                    return;
-                }
+            hits = Physics.OverlapSphere(transform.position, PickupRadius);
+            hitCount = hits.Length;
+        }
 
-                // Check if it's an AI Pawn
-                Pawn pawn = hit.GetComponentInParent<Pawn>();
-                if (pawn != null && !pawn.IsPossessed)
-                {
-                    pawn.AddItem(blockData, itemCount, currentDurability);
-                    Destroy(gameObject);
-                    return;
-                }
+        for (int i = 0; i < hitCount; i++)
+        {
+            GameModeController playerCtrl = hits[i].GetComponentInParent<GameModeController>();
+            if (playerCtrl != null && playerCtrl.ActiveMode is Mode_Survival)
+            {
+                itemCount = playerCtrl.StoreItem(blockData, itemCount, currentDurability);
+                if (itemCount == 0) { Destroy(gameObject); return; }
+            }
+
+            // Mining drops are collected by the miner's tracker, not by NPC proximity.
+            if (miner != null) continue;
+            Pawn pawn = hits[i].GetComponentInParent<Pawn>();
+            if (pawn != null && pawn.IsControllable && !pawn.collectVisibleDropsWhenIdle && !pawn.IsPossessed &&
+                (pawn.stats == null || !pawn.stats.dead))
+            {
+                itemCount = pawn.StoreItem(blockData, itemCount, currentDurability);
+                if (itemCount == 0) { Destroy(gameObject); return; }
             }
         }
     }
 
-    private void HandleSpeedChange(SimulationClock.Speed newSpeed)
+    private bool IsTerrainLoaded(Vector3 position)
     {
-        if (rb == null) return;
-        if (newSpeed == SimulationClock.Speed.Paused) { savedVelocity = rb.linearVelocity; rb.isKinematic = true; isPhysicsPaused = true; }
-        else { if (isPhysicsPaused) { rb.isKinematic = false; rb.linearVelocity = savedVelocity; isPhysicsPaused = false; } }
+        if (world == null) return true;
+        Vector3Int cell = Vector3Int.FloorToInt(position);
+        // Drops can arc above the top layer; use that layer's chunk while they are above it.
+        cell.y = Mathf.Min(cell.y, Chunk.WORLD_HEIGHT - 1);
+        return !world.IsPlayerSpawnPending && world.IsBlockPositionLoaded(cell);
     }
 
-    private void OnDestroy() { if (SimulationClock.Instance != null) SimulationClock.Instance.OnSpeedChanged -= HandleSpeedChange; }
+    public static bool IsInPickupRange(Vector3 pawnPosition, Vector3 itemPosition)
+        => (pawnPosition - itemPosition).sqrMagnitude <= PickupRadius * PickupRadius;
+
+    public bool TryCollectMiningDrop(Pawn pawn)
+    {
+        if (pawn != miner || !IsReady || !IsInPickupRange(pawn.transform.position, transform.position)) return false;
+        itemCount = pawn.StoreItem(blockData, itemCount, currentDurability);
+        if (itemCount == 0) Destroy(gameObject);
+        return true; // An inventory without space leaves the remainder on the ground.
+    }
+
+    public bool IsVisibleFrom(Vector3 origin)
+    {
+        Vector3 offset = transform.position - origin;
+        if (offset.sqrMagnitude < 0.0001f) return true;
+        foreach (var hit in Physics.RaycastAll(origin, offset.normalized, offset.magnitude,
+                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            if (hit.collider.GetComponentInParent<Chunk>() != null) return false;
+        return true;
+    }
+
+    public bool TryCollectVisibleDrop(Pawn pawn)
+    {
+        if (!IsReady || !IsInPickupRange(pawn.transform.position, transform.position) ||
+            !IsVisibleFrom(pawn.transform.position)) return false;
+        int remaining = pawn.StoreItem(blockData, itemCount, currentDurability);
+        if (remaining == itemCount) return false;
+        itemCount = remaining;
+        if (itemCount == 0) Destroy(gameObject);
+        return true;
+    }
+
+    public ColonySave.DropState CaptureState() => new ColonySave.DropState
+    {
+        id = GetInstanceID(), miner = miner != null ? miner.GetInstanceID() : 0,
+        item = new ColonySave.Item { block = ColonySave.Key(blockData), count = itemCount, durability = currentDurability },
+        position = transform.position, velocity = velocity, settled = IsSettled,
+        age = SimulationClock.Instance != null ? SimulationClock.Instance.SimulationTime - spawnTime : 0f
+    };
+
+    public static VoxelItemDrop RestoreState(ColonySave.DropState state, VoxelWorld world, Pawn miner)
+    {
+        BlockData block = ColonySave.Block(state.item.block);
+        var drop = new GameObject("Drop_" + block.blockName).AddComponent<VoxelItemDrop>();
+        drop.Initialize(block, state.position, world, state.item.count, state.item.durability, miner, state.velocity);
+        drop.spawnTime -= state.age;
+        drop.IsSettled = state.settled;
+        return drop;
+    }
+
+    private void UpdateMotion(float deltaTime)
+    {
+        if (world == null) { IsSettled = true; return; }
+        Vector3 position = transform.position;
+        if (IsSettled)
+        {
+            if (position.y <= restHeight || TryGetSurface(position - Vector3.up * (restHeight + 0.01f), out _))
+                return;
+            IsSettled = false;
+        }
+
+        // Sweep short steps through voxel data, independent of pawn colliders and chunk mesh rebuilds.
+        int steps = Mathf.CeilToInt(deltaTime / 0.02f);
+        float dt = deltaTime / steps;
+        for (int i = 0; i < steps; i++)
+        {
+            Vector3 previousVelocity = velocity;
+            velocity = Vector3.ClampMagnitude(velocity + Physics.gravity * dt, 20f);
+            Vector3 next = position + velocity * dt;
+            BlockData ahead = world.GetBlock(new Vector3(next.x, position.y, next.z));
+            BlockData current = world.GetBlock(position);
+            if (ahead != null && !ahead.isLiquid && (current == null || current.isLiquid))
+            {
+                next.x = position.x;
+                next.z = position.z;
+                velocity.x = velocity.z = 0f;
+            }
+
+            float support = 0f;
+            bool landed = velocity.y <= 0f && (next.y <= restHeight ||
+                (TryGetSurface(next - Vector3.up * restHeight, out support) &&
+                 next.y <= support + restHeight && position.y >= support));
+            if (landed) next.y = support + restHeight;
+            if (!IsTerrainLoaded(next))
+            {
+                velocity = previousVelocity;
+                break;
+            }
+            position = next;
+            if (landed)
+            {
+                velocity = Vector3.zero;
+                IsSettled = true;
+                break;
+            }
+        }
+        transform.position = position;
+    }
+
+    private bool TryGetSurface(Vector3 point, out float height)
+    {
+        Vector3Int cell = Vector3Int.FloorToInt(point);
+        BlockData block = world.GetBlock(cell);
+        height = cell.y;
+        if (block == null || block.isLiquid) return false;
+        Vector3 local = point - cell;
+        height += block.voxelModel != null ? 1f : block.boundsMax.y;
+        return local.x >= block.boundsMin.x && local.x <= block.boundsMax.x &&
+               local.z >= block.boundsMin.z && local.z <= block.boundsMax.z;
+    }
 }

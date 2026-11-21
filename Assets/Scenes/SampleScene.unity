@@ -37,7 +37,7 @@ RenderSettings:
   m_ReflectionBounces: 1
   m_ReflectionIntensity: 1
   m_CustomReflection: {fileID: 0}
-  m_Sun: {fileID: 0}
+  m_Sun: {fileID: 410087040}
   m_UseRadianceAmbientProbe: 0
 --- !u!157 &3
 LightmapSettings:
@@ -167,6 +167,9 @@ MonoBehaviour:
   initialSpawnCount: 5
   spawnRadius: 20
   initialSpawnDelay: 3
+  preySpawnBiomes:
+  - {fileID: 11400000, guid: 445cc32129782e846aac359ab0f2491d, type: 2}
+  preySpawnChance: 0.08
 --- !u!1 &330585543
 GameObject:
   m_ObjectHideFlags: 0
@@ -931,10 +934,27 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   defaultMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
-  bedrockBlock: {fileID: 11400000, guid: 62373b3fdf8fae044b5beedd6a065201, type: 2}
+  bedrockBlock: {fileID: 11400000, guid: d0c417f1261d8e54bbd3e0f09f75e11b, type: 2}
+  chunkDimensions: 8
   player: {fileID: 1975112088}
-  viewDistance: 6
-  unloadBuffer: 2
+  viewDistance: 8
+  verticalViewDistance: 6
+  extraPawnHeightAbove: 4
+  unloadBuffer: 1
+  showStreamingFog: 1
+  streamingFogColor: {r: 0.52, g: 0.62, b: 0.71, a: 1}
+  fogEncroachment: 19.6
+  fogOpaqueDepth: 1
+  fogTransitionSeconds: 1.25
+  dayNight:
+    enabled: 1
+    sun: {fileID: 410087040}
+    startHour: 8
+    secondsPerDay: 1200
+    twilightFog: {r: 0.65, g: 0.39, b: 0.32, a: 1}
+    nightFog: {r: 0.065, g: 0.09, b: 0.16, a: 1}
+    dayAmbient: {r: 0.46, g: 0.49, b: 0.54, a: 1}
+    nightAmbient: {r: 0.09, g: 0.12, b: 0.21, a: 1}
   biomes:
   - {fileID: 11400000, guid: 3a04ee722b3c5ff45a50cde46b6fc151, type: 2}
   - {fileID: 11400000, guid: 88fc9bbe7803c8145b9fe25f15e3abb0, type: 2}
@@ -947,10 +967,49 @@ MonoBehaviour:
   warpScale: 0.03
   globalScale: 0.01
   globalAmplitude: 40
-  globalHeightOffset: 0
+  globalHeightOffset: 64
+  generateCaves: 1
+  caveMinY: 0
+  caveMaxY: -1
+  caveSurfaceDepth: 0
+  caveMaxSurfaceDepth: -1
+  generateCaverns: 1
+  overrideCavernRange: 1
+  cavernRange:
+    minBottomDistance: 10
+    maxBottomDistance: -1
+    minSurfaceDepth: 10
+    maxSurfaceDepth: -1
+  caveThreshold: 0.66
+  caveNoiseScale: 0.001
+  caveDetailScale: 0.01
+  generateThinTunnels: 1
+  overrideTunnelRange: 1
+  tunnelRange:
+    minBottomDistance: 4
+    maxBottomDistance: -1
+    minSurfaceDepth: 0
+    maxSurfaceDepth: -1
+  tunnelSurfaceEntrances: 1
+  tunnelRadius: 2.5
+  tunnelLength: 160
+  tunnelCellSize: 80
+  centralCavernRadius: 8
+  tunnelBranchCount: 1
+  tunnelMaxY: 64
+  tunnelTurnAngle: 17.2
+  tunnelSlopeAngle: 17.2
+  tunnelEntranceAngle: 34.4
+  tunnelStepLength: 4
+  tunnelBendScale: 0.2
   maxMsPerFrame: 8
   saveFileName: World1
   loadOnStart: 1
+  caveDebugCell: {x: 0, y: 0}
+  caveDebugSeed: 17
+  caveDebugXRay: 1
+  caveDebugSliceY: 64
+  caveDebugSliceSize: 221
 --- !u!4 &1387211311
 Transform:
   m_ObjectHideFlags: 0
@@ -1018,6 +1077,7 @@ MonoBehaviour:
   world: {fileID: 1387211310}
   randomTicksPerChunk: 100
   tickRate: 0.1
+  maxTickMsPerFrame: 2
 --- !u!1 &1453326509
 GameObject:
   m_ObjectHideFlags: 0
@@ -1400,32 +1460,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1931128544 stripped
-GameObject:
-  m_CorrespondingSourceObject: {fileID: 2658411621565627148, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-  m_PrefabInstance: {fileID: 8452656741488862293}
-  m_PrefabAsset: {fileID: 0}
---- !u!114 &1931128548
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1931128544}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 8fc731ece0378a3498846b159c31919b, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  CurrentHunger: 10
-  MaxHunger: 10
-  HungerTickTimeGate: 10
-  HungerTickTime: 10
-  MaxHealth: 10
-  CurrentHealth: 10
-  invincibilityTime: 0
-  dead: 0
-  targetable: 0
 --- !u!1 &1975112087
 GameObject:
   m_ObjectHideFlags: 0
@@ -1479,10 +1513,14 @@ MonoBehaviour:
   cameraLocalOffset: {x: 0, y: 1.2, z: 0}
   moveSpeed: 4
   sprintMultiplier: 2
+  walkAcceleration: 36
+  walkDeceleration: 22
   obeysSimulationClock: 0
-  jumpSpeed: 10
-  gravity: -15
-  verticalFlySpeed: 8
+  jumpSpeed: 8
+  gravity: -22
+  flyMoveSpeed: 6
+  flySprintMultiplier: 5
+  verticalFlySpeed: 10
   mouseSensitivity: 4
   invertY: 0
   minPitch: -89
@@ -1862,7 +1900,7 @@ PrefabInstance:
     - target: {fileID: 2099891421446386234, guid: d4b98d4926fea84498f9a64128954edc, type: 3}
       propertyPath: populationList.Array.data[0].prefab
       value: 
-      objectReference: {fileID: 1931128544}
+      objectReference: {fileID: 0}
     - target: {fileID: 2099891421446386234, guid: d4b98d4926fea84498f9a64128954edc, type: 3}
       propertyPath: populationList.Array.data[1].prefab
       value: 
@@ -1889,66 +1927,6 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: d4b98d4926fea84498f9a64128954edc, type: 3}
---- !u!1001 &8452656741488862293
-PrefabInstance:
-  m_ObjectHideFlags: 0
-  serializedVersion: 2
-  m_Modification:
-    serializedVersion: 3
-    m_TransformParent: {fileID: 0}
-    m_Modifications:
-    - target: {fileID: 2658411621565627148, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_Name
-      value: PreyPawn
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalPosition.x
-      value: 104.47411
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalPosition.y
-      value: 26.2
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalPosition.z
-      value: 127.188
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalRotation.w
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalRotation.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalRotation.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalRotation.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 7571160351426496706, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.z
-      value: 0
-      objectReference: {fileID: 0}
-    m_RemovedComponents: []
-    m_RemovedGameObjects: []
-    m_AddedGameObjects: []
-    m_AddedComponents:
-    - targetCorrespondingSourceObject: {fileID: 2658411621565627148, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-      insertIndex: -1
-      addedObject: {fileID: 1931128548}
-  m_SourcePrefab: {fileID: 100100000, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -1958,7 +1936,6 @@ SceneRoots:
   - {fileID: 1387211311}
   - {fileID: 330585546}
   - {fileID: 1975112088}
-  - {fileID: 8452656741488862293}
   - {fileID: 4408978095469631721}
   - {fileID: 1453326511}
   - {fileID: 419309491}

@@ -46,9 +46,19 @@ public class GameModeController : MonoBehaviour
     private List<IGameMode> modes = new List<IGameMode>();
     private IGameMode activeMode;
     public IGameMode ActiveMode => activeMode;
+    public Mode_Commander Commander => modes.Count > 2 ? modes[2] as Mode_Commander : null;
 
     private bool showMenu = false;
-    public bool IsInputLocked => showMenu;
+    private bool pauseOpen;
+    public static bool IsWorldPauseOpen { get; private set; }
+    public bool IsInputLocked => showMenu || pauseOpen;
+    private float previousTimeScale;
+    private bool previousInputLock;
+    private CursorLockMode previousCursorLock;
+    private bool previousCursorVisible;
+    private string pauseMessage;
+    private enum WorldAction { None, Reset, Regenerate, Load }
+    private WorldAction pendingWorldAction;
 
     public BlockData[] sharedHotbar = new BlockData[9];
     public int currentSlotIndex = 0;
@@ -60,6 +70,29 @@ public class GameModeController : MonoBehaviour
     private float swingIntensity = 0f;
 
     public Pawn PossessedPawn { get; private set; }
+
+    public ColonySave.PlayerState CapturePlayer() => new ColonySave.PlayerState
+    {
+        position = transform.position,
+        look = mainCamera != null ? mainCamera.transform.rotation : transform.rotation,
+        mode = modes.IndexOf(activeMode), slot = currentSlotIndex,
+        possessed = PossessedPawn != null ? PossessedPawn.GetInstanceID() : 0,
+        inventory = ColonySave.CaptureInventory(ghostInventory), vitals = ghostStats?.CaptureState(),
+        cursorItem = (activeMode as Mode_Survival)?.CaptureCursorItem()
+    };
+
+    public void RestorePlayer(ColonySave.PlayerState state, Pawn possessed)
+    {
+        ColonySave.RestoreInventory(state.inventory, ghostInventory);
+        ghostStats?.RestoreState(state.vitals);
+        PossessedPawn = possessed != null && possessed.IsControllable ? possessed : null;
+        PossessedPawn?.Possess();
+        currentSlotIndex = Mathf.Clamp(state.slot, 0, 8);
+        SwitchMode(modes[Mathf.Clamp(state.mode, 0, modes.Count - 1)]);
+        movement.RestoreLook(state.look);
+        (activeMode as Mode_Survival)?.RestoreCursorItem(state.cursorItem);
+        stats?.RefreshHud();
+    }
 
     void Awake()
     {
@@ -82,14 +115,35 @@ public class GameModeController : MonoBehaviour
         modes.Add(new Mode_Commander(this));
         modes.Add(new Mode_Scanner(this));
 
-        SwitchMode(modes[0]);
+        SwitchMode(modes[2]);
         CreateHighlightCursor();
     }
 
     void Update()
     {
         // Block input if command console is open
-        if (CommandConsole.IsOpen) return;
+        if (CommandConsole.IsOpen)
+        {
+            (activeMode as Mode_Commander)?.CancelPointerInteraction();
+            return;
+        }
+        bool escape = Input.GetKeyDown(KeyCode.Escape);
+        if (pauseOpen)
+        {
+            if (Input.GetKeyDown(KeyCode.F10) || escape)
+            {
+                if (pendingWorldAction != WorldAction.None) pendingWorldAction = WorldAction.None;
+                else SetPauseOpen(false);
+            }
+            return;
+        }
+        bool modeHandlesEscape = showMenu || movement.InputLocked ||
+            (activeMode is Mode_Commander commander && commander.HandlesEscape);
+        if (Input.GetKeyDown(KeyCode.F10) || (escape && !modeHandlesEscape))
+        {
+            SetPauseOpen(true);
+            return;
+        }
 
         // Eject if the pawn we are controlling dies!
         if (PossessedPawn != null && stats != null && stats.dead)
@@ -110,7 +164,9 @@ public class GameModeController : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Alpha8)) currentSlotIndex = 7;
         if (Input.GetKeyDown(KeyCode.Alpha9)) currentSlotIndex = 8;
 
-        if (!showMenu)
+        if (activeMode is Mode_Commander rosterCommander) rosterCommander.RefreshRoster();
+
+        if (!showMenu && !(activeMode is Mode_Commander scrollCommander && scrollCommander.IsPointerOverPanels()))
         {
             float scroll = Input.GetAxis("Mouse ScrollWheel");
             if (scroll != 0f)
@@ -125,9 +181,9 @@ public class GameModeController : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.BackQuote))
         {
+            (activeMode as Mode_Commander)?.CancelPointerInteraction();
             showMenu = !showMenu;
-            Cursor.visible = showMenu;
-            Cursor.lockState = showMenu ? CursorLockMode.None : CursorLockMode.Locked;
+            UpdateModeCursor();
             movement.InputLocked = showMenu;
         }
 
@@ -138,13 +194,75 @@ public class GameModeController : MonoBehaviour
 
         if (activeMode != null)
         {
-            Ray ray = new Ray(mainCamera.transform.position, mainCamera.transform.forward);
-            activeMode.OnUpdate(ray);
+            activeMode.OnUpdate(GetInteractionRay());
         }
+    }
+
+    private void LateUpdate()
+    {
+        if (activeMode is Mode_Commander commander) commander.DrawZoneTints();
+    }
+
+    private void OnDestroy()
+    {
+        if (pauseOpen) SetPauseOpen(false);
+        foreach (var mode in modes)
+            if (mode is Mode_Commander commander) commander.DisposeDesignations();
+    }
+
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) (activeMode as Mode_Commander)?.CancelPointerInteraction();
+    }
+
+    private void UpdateModeCursor()
+    {
+        bool showCursor = showMenu || pauseOpen || activeMode is Mode_Commander;
+        Cursor.lockState = showCursor ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = showCursor;
+    }
+
+    private void SetPauseOpen(bool open)
+    {
+        pauseOpen = open;
+        IsWorldPauseOpen = open;
+        if (open)
+        {
+            (activeMode as Mode_Commander)?.CancelPointerInteraction();
+            previousTimeScale = Time.timeScale;
+            previousInputLock = movement.InputLocked;
+            previousCursorLock = Cursor.lockState;
+            previousCursorVisible = Cursor.visible;
+            Time.timeScale = 0f;
+            movement.InputLocked = true;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            pauseMessage = null;
+            pendingWorldAction = WorldAction.None;
+        }
+        else
+        {
+            Time.timeScale = previousTimeScale;
+            if (movement != null) movement.InputLocked = previousInputLock;
+            Cursor.lockState = previousCursorLock;
+            Cursor.visible = previousCursorVisible;
+        }
+    }
+
+    public void PrepareForWorldReplacement()
+    {
+        PossessedPawn = null;
+        showMenu = false;
+        foreach (var mode in modes)
+            if (mode is Mode_Commander commander) commander.DisposeDesignations();
+        SwitchMode(modes[2]);
+        movement.InputLocked = false;
+        foreach (var slot in ghostInventory) slot.Clear();
     }
 
     public void PossessPawn(Pawn targetPawn)
     {
+        if (targetPawn == null || !targetPawn.IsControllable || targetPawn.JobTracker?.IsCraftingAtStation == true) return;
         PossessedPawn = targetPawn;
 
         CharacterController cc = movement.GetComponent<CharacterController>();
@@ -183,6 +301,9 @@ public class GameModeController : MonoBehaviour
         activeMode = newMode;
         activeMode.OnEnter();
         activeMode.SetupMovement(movement);
+        movement.CommanderFlightWorld = activeMode is Mode_Commander ? world : null;
+        movement.AutomaticMouseLook = !(activeMode is Mode_Commander);
+        UpdateModeCursor();
     }
 
     void UpdateHandModel()
@@ -300,8 +421,11 @@ public class GameModeController : MonoBehaviour
     }
 
     public void AddItem(BlockData block, int amount, int incomingDurability = 0)
+        => StoreItem(block, amount, incomingDurability);
+
+    public int StoreItem(BlockData block, int amount, int incomingDurability = 0)
     {
-        if (block == null) return;
+        if (block == null || amount <= 0) return amount;
 
         for (int i = 35; i >= 0; i--)
         {
@@ -311,7 +435,7 @@ public class GameModeController : MonoBehaviour
                 int transfer = Mathf.Min(space, amount);
                 inventory[i].count += transfer;
                 amount -= transfer;
-                if (amount <= 0) return;
+                if (amount <= 0) return 0;
             }
         }
 
@@ -324,7 +448,7 @@ public class GameModeController : MonoBehaviour
                 inventory[i].count = transfer;
                 inventory[i].durability = incomingDurability > 0 ? incomingDurability : block.maxToolUses;
                 amount -= transfer;
-                if (amount <= 0) return;
+                if (amount <= 0) return 0;
             }
         }
         for (int i = 0; i < 27; i++)
@@ -336,9 +460,10 @@ public class GameModeController : MonoBehaviour
                 inventory[i].count = transfer;
                 inventory[i].durability = incomingDurability > 0 ? incomingDurability : block.maxToolUses;
                 amount -= transfer;
-                if (amount <= 0) return;
+                if (amount <= 0) return 0;
             }
         }
+        return amount;
     }
 
     void CreateHighlightCursor()
@@ -353,10 +478,20 @@ public class GameModeController : MonoBehaviour
         highlightCursor.transform.localScale = Vector3.one * 1.01f;
     }
 
+    private Ray GetInteractionRay() => activeMode is Mode_Commander
+        ? mainCamera.ScreenPointToRay(Input.mousePosition)
+        : new Ray(mainCamera.transform.position, mainCamera.transform.forward);
+
     void UpdateHighlightPosition()
     {
         if (highlightCursor == null) return;
-        Ray ray = new Ray(mainCamera.transform.position, mainCamera.transform.forward);
+        if (activeMode is Mode_Commander commander &&
+            (showMenu || commander.IsLookingAround || commander.IsPointerOverPanels()))
+        {
+            highlightCursor.SetActive(false);
+            return;
+        }
+        Ray ray = GetInteractionRay();
 
         if (Physics.Raycast(ray, out RaycastHit hit, interactionRange, interactionMask))
         {
@@ -370,6 +505,11 @@ public class GameModeController : MonoBehaviour
 
     void OnGUI()
     {
+        if (pauseOpen)
+        {
+            DrawWorldPauseMenu();
+            return;
+        }
         if (showMenu)
         {
             GUI.Box(new Rect(10, 10, 160, 20 + (modes.Count * 40)), "SELECT MODE");
@@ -380,11 +520,62 @@ public class GameModeController : MonoBehaviour
                     SwitchMode(modes[i]);
                     showMenu = false;
                     movement.InputLocked = false;
-                    Cursor.lockState = CursorLockMode.Locked;
-                    Cursor.visible = false;
+                    UpdateModeCursor();
                 }
             }
         }
         if (!showMenu && activeMode != null) activeMode.OnGUI();
+    }
+
+    private void DrawWorldPauseMenu()
+    {
+        Color oldColor = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, 0.72f);
+        GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = oldColor;
+        float width = Mathf.Min(380, Screen.width - 20);
+        var panel = new Rect((Screen.width - width) / 2f, (Screen.height - 290) / 2f, width, 290);
+        GUI.Box(panel, "WORLD PAUSED");
+        GUILayout.BeginArea(new Rect(panel.x + 14, panel.y + 32, panel.width - 28, panel.height - 44));
+        if (pendingWorldAction == WorldAction.None)
+        {
+            if (GUILayout.Button("Resume", GUILayout.Height(28))) SetPauseOpen(false);
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && world != null;
+            if (GUILayout.Button("Save World", GUILayout.Height(28)))
+                pauseMessage = world.TrySaveWorld(out string message) ? "World and colony saved." : message;
+            GUI.enabled = enabled && world != null && world.HasWorldSave;
+            if (GUILayout.Button("Load Saved World")) pendingWorldAction = WorldAction.Load;
+            GUI.enabled = enabled && world != null;
+            if (GUILayout.Button("Reset World (same seed)")) pendingWorldAction = WorldAction.Reset;
+            if (GUILayout.Button("Regenerate World (new seed)")) pendingWorldAction = WorldAction.Regenerate;
+            GUI.enabled = enabled;
+            GUILayout.Label("Saves terrain, pawns, items, zones, and orders.");
+            if (!string.IsNullOrEmpty(pauseMessage)) GUILayout.Label(pauseMessage);
+        }
+        else
+        {
+            GUILayout.Label("Replace the current world? Unsaved terrain changes and current colony state will be lost.");
+            if (GUILayout.Button("Cancel")) pendingWorldAction = WorldAction.None;
+            if (GUILayout.Button("Confirm")) ApplyWorldAction();
+        }
+        GUILayout.EndArea();
+    }
+
+    private void ApplyWorldAction()
+    {
+        WorldAction action = pendingWorldAction;
+        pendingWorldAction = WorldAction.None;
+        if (action == WorldAction.None) return;
+        if (action == WorldAction.Load && !world.HasWorldSave)
+        {
+            pauseMessage = "The saved world no longer exists.";
+            return;
+        }
+        SetPauseOpen(false);
+        movement.InputLocked = false;
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+        world.ReloadScene(action == WorldAction.Load, action == WorldAction.Regenerate);
     }
 }

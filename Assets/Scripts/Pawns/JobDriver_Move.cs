@@ -4,7 +4,7 @@ public class JobDriver_Move : JobDriver
 {
     public override void Execute(float simDeltaTime)
     {
-        if (pawn.LogicalGridPos == job.TargetGrid)
+        if (pawn.LogicalGridPos == job.TargetGrid || !pawn.AllowsPathCell(job.TargetGrid))
         {
             IsFinished = true;
             return;
@@ -14,7 +14,7 @@ public class JobDriver_Move : JobDriver
 
         if (currentPath == null)
         {
-            currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, 5000, false);
+            currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, pawn: pawn);
             pathIndex = 0;
 
             // If the path is empty, we are physically as close as we can get but still blocked
@@ -30,7 +30,7 @@ public class JobDriver_Move : JobDriver
         {
             Vector3Int nextStep = currentPath[pathIndex];
 
-            if (VoxelPathHelper.IsWalkable(pawn.World, nextStep))
+            if (pawn.AllowsPathCell(nextStep) && VoxelPathHelper.IsWalkable(pawn.World, nextStep))
             {
                 pawn.StartMovingTo(nextStep);
                 pathIndex++;
