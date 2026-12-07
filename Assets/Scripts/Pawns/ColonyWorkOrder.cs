@@ -17,8 +17,20 @@ public sealed class ColonyWorkOrder
     private readonly HashSet<PawnJobTracker> workers = new HashSet<PawnJobTracker>();
     private readonly VoxelWorld world;
     private float nextRefresh;
+    private int priority = 3;
 
     public string Name { get; set; }
+    public int Priority
+    {
+        get => priority;
+        set
+        {
+            if (value < 1 || value > 4) throw new ArgumentOutOfRangeException(nameof(value));
+            if (priority == value) return;
+            priority = value;
+            foreach (var worker in workers) worker.RefreshWorkPriorities();
+        }
+    }
     public bool ShowTint { get; set; } = true;
     public bool ShowOutline { get; set; }
     public JobDef Kind { get; }
@@ -103,7 +115,7 @@ public sealed class ColonyWorkOrder
 
     public bool TryAssignMaterial(BlockData material)
     {
-        if (!NeedsMaterial || IsCancelled || IsComplete || material == null || material.maxToolUses > 0) return false;
+        if (!NeedsMaterial || IsCancelled || IsComplete || material == null || !material.CanPlace) return false;
         Material = material;
         if (Name == "Place area") Name = $"Place {material.blockName}";
         foreach (var task in tasks) task.job.BlockToPlace = material;
@@ -129,7 +141,8 @@ public sealed class ColonyWorkOrder
         var state = new ColonySave.OrderState
         {
             id = id, name = Name, kind = Kind, material = ColonySave.Key(Material),
-            min = Min, max = Max, cancelled = IsCancelled, hideTint = !ShowTint, showOutline = ShowOutline
+            min = Min, max = Max, cancelled = IsCancelled, hideTint = !ShowTint, showOutline = ShowOutline,
+            hasPriority = true, priority = Priority
         };
         foreach (var task in tasks)
         {
@@ -149,7 +162,8 @@ public sealed class ColonyWorkOrder
     {
         var order = new ColonyWorkOrder(world, state.kind, ColonySave.Block(state.material), state.min, state.max, false)
         {
-            Name = state.name, IsCancelled = state.cancelled, ShowTint = !state.hideTint, ShowOutline = state.showOutline
+            Name = state.name, IsCancelled = state.cancelled, ShowTint = !state.hideTint, ShowOutline = state.showOutline,
+            Priority = state.hasPriority ? state.priority : 3
         };
         foreach (var saved in state.tasks)
         {
@@ -195,12 +209,7 @@ public sealed class ColonyWorkOrder
     {
         if (IsComplete || IsCancelled || NeedsMaterial || !IsAssigned(worker)) return null;
         Pawn pawn = worker.Pawn;
-        if (now >= nextRefresh)
-        {
-            nextRefresh = now + 1f;
-            foreach (var task in tasks)
-                if (!task.done && task.owner == null && IsSatisfied(task.job)) Complete(task);
-        }
+        RefreshCompletion(now);
         if (Kind == JobDef.Place && !pawn.HasItem(Material)) return null;
 
         Task best = null;
@@ -209,14 +218,15 @@ public sealed class ColonyWorkOrder
         foreach (var task in tasks)
         {
             if (task.done) continue;
+            if (!world.IsBlockPositionLoaded(task.job.TargetGrid) ||
+                (task.retryAt.TryGetValue(worker, out float retry) && now < retry) ||
+                (Kind == JobDef.Place && world.GetBlock(task.job.TargetGrid) != null)) continue;
             if (Kind == JobDef.Place)
             {
                 if (task.job.BuildPhase > firstPhase) break;
                 firstPhase = task.job.BuildPhase;
             }
-            if (task.owner != null || !world.IsBlockPositionLoaded(task.job.TargetGrid) ||
-                (task.retryAt.TryGetValue(worker, out float retry) && now < retry) ||
-                (Kind == JobDef.Place && world.GetBlock(task.job.TargetGrid) != null)) continue;
+            if (task.owner != null) continue;
 
             var target = task.job.TargetGrid;
             float candidateDistance = (target - pawn.LogicalGridPos).sqrMagnitude;
@@ -240,6 +250,14 @@ public sealed class ColonyWorkOrder
         task.owner = null;
         if (IsSatisfied(job)) Complete(task);
         else if (attempted) task.retryAt[worker] = now + 3f;
+    }
+
+    internal void RefreshCompletion(float now)
+    {
+        if (IsCancelled || IsComplete || now < nextRefresh) return;
+        nextRefresh = now + 1f;
+        foreach (var task in tasks)
+            if (!task.done && task.owner == null && IsSatisfied(task.job)) Complete(task);
     }
 
     private bool IsSatisfied(Job job)

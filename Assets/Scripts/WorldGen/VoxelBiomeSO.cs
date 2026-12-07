@@ -8,6 +8,10 @@ public class VoxelBiomeSO : ScriptableObject
     public string biomeName;
     public Color debugColor = Color.white;
 
+    [Header("Wildlife")]
+    [Tooltip("Species spawned if this biome is enabled on the PawnSpawner.")]
+    public PreySpecies preySpecies = PreySpecies.WhiteTailedDeer;
+
     [Header("2. Generation Logic")]
     [Min(1)] public int targetSize = 20;
     [Range(0f, 1f)] public float optimalTemperature = 0.5f;

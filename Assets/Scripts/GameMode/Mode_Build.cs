@@ -4,7 +4,8 @@ using System.Collections.Generic;
 public class Mode_Builder : IGameMode
 {
     private GameModeController ctrl;
-    private int slotIndex = 0;
+    private BlockData SelectedBlock => ctrl.HeldSlot != null && !ctrl.HeldSlot.IsEmpty &&
+        ctrl.HeldSlot.block.CanPlace ? ctrl.HeldSlot.block : null;
 
     // --- ENUMS ---
     public enum BrushType { Paint, Box, Line, Replace }
@@ -59,8 +60,14 @@ public class Mode_Builder : IGameMode
         move.obeysSimulationClock = false; // God mode is ALWAYS real-time
     }
 
+    internal bool SettingsOpen => showMenu;
     public void OnEnter() { ResetState(); }
-    public void OnExit() { ResetState(); }
+    public void OnExit()
+    {
+        if (showMenu) ToggleMenu();
+        ResetState();
+        ctrl.GetComponent<CreativeInventory>()?.CloseInventory();
+    }
 
     void ResetState()
     {
@@ -77,36 +84,34 @@ public class Mode_Builder : IGameMode
         {
             // Add standard blocks
             if (BlockManager.Instance.loadedBlocks != null)
-                allAvailableBlocks.AddRange(BlockManager.Instance.loadedBlocks);
-
-            // Add runtime generated colors
-            if (BlockManager.Instance.colorPalette != null)
-                allAvailableBlocks.AddRange(BlockManager.Instance.colorPalette);
+                foreach (BlockData block in BlockManager.Instance.loadedBlocks)
+                    if (block.CanPlace) allAvailableBlocks.Add(block);
         }
     }
 
     public void OnUpdate(Ray ray)
     {
-        // 1. Hotbar Input
-        if (Input.GetKeyDown(KeyCode.Alpha1)) slotIndex = 0;
-        if (Input.GetKeyDown(KeyCode.Alpha2)) slotIndex = 1;
-        if (Input.GetKeyDown(KeyCode.Alpha3)) slotIndex = 2;
-        if (Input.GetKeyDown(KeyCode.Alpha4)) slotIndex = 3;
-        if (Input.GetKeyDown(KeyCode.Alpha5)) slotIndex = 4;
-
+        if (showMenu && Input.GetKeyDown(KeyCode.Escape))
+        {
+            ToggleMenu();
+            return;
+        }
         // 2. Menu Toggle
-        if (Input.GetKeyDown(KeyCode.F)) ToggleMenu();
+        if (Input.GetKeyDown(KeyCode.F) && !ctrl.GetComponent<CreativeInventory>().IsOpen) ToggleMenu();
 
-        if (showMenu || Cursor.visible) return;
+        if (showMenu || ctrl.IsInputLocked || ctrl.movement.InputLocked || Cursor.visible)
+        {
+            isDragging = false;
+            return;
+        }
 
         // 3. Interaction
         if (Physics.Raycast(ray, out RaycastHit hit, ctrl.interactionRange, ctrl.interactionMask))
         {
             Vector3 pointIn = hit.point - (hit.normal * 0.05f);
-            Vector3 pointOut = hit.point + (hit.normal * 0.05f);
 
             Vector3Int breakPos = new Vector3Int(Mathf.FloorToInt(pointIn.x), Mathf.FloorToInt(pointIn.y), Mathf.FloorToInt(pointIn.z));
-            Vector3Int placePos = new Vector3Int(Mathf.FloorToInt(pointOut.x), Mathf.FloorToInt(pointOut.y), Mathf.FloorToInt(pointOut.z));
+            Vector3Int placePos = GameModeController.GetPlacementCell(hit.point, hit.normal);
 
             if (currentTool == BrushType.Box) HandleBoxLogic(placePos);
             else if (currentTool == BrushType.Line) HandleLineLogic(placePos);
@@ -127,7 +132,11 @@ public class Mode_Builder : IGameMode
         {
             dragEnd = gridPos;
             DrawPreviewBounds(dragStart, dragEnd, GetPreviewColor());
-            if (Input.GetMouseButtonUp(1)) { FillArea(dragStart, dragEnd, ctrl.sharedHotbar[slotIndex]); isDragging = false; }
+            if (Input.GetMouseButtonUp(1))
+            {
+                if (SelectedBlock != null) FillArea(dragStart, dragEnd, SelectedBlock);
+                isDragging = false;
+            }
         }
         else DrawPreviewBounds(gridPos, gridPos, Color.white);
     }
@@ -153,7 +162,11 @@ public class Mode_Builder : IGameMode
             Debug.DrawLine(dragStart, dragEnd, Color.cyan);
             DrawBrushPreview(dragStart, Color.white);
             DrawBrushPreview(dragEnd, Color.white);
-            if (Input.GetMouseButtonUp(1)) { Draw3DLine(dragStart, dragEnd, ctrl.sharedHotbar[slotIndex]); isDragging = false; }
+            if (Input.GetMouseButtonUp(1))
+            {
+                if (SelectedBlock != null) Draw3DLine(dragStart, dragEnd, SelectedBlock);
+                isDragging = false;
+            }
         }
         else DrawBrushPreview(gridPos, Color.white);
     }
@@ -162,9 +175,9 @@ public class Mode_Builder : IGameMode
     {
         isDragging = false;
         DrawBrushPreview(placePos, Color.cyan);
-        if (Input.GetMouseButton(1))
+        if (Input.GetMouseButton(1) && SelectedBlock != null)
         {
-            if (Time.time > lastPaintTime + paintInterval) { StampBrush(placePos, ctrl.sharedHotbar[slotIndex]); lastPaintTime = Time.time; }
+            if (Time.time > lastPaintTime + paintInterval) { StampBrush(placePos, SelectedBlock); lastPaintTime = Time.time; }
         }
         if (Input.GetMouseButton(0))
         {
@@ -232,6 +245,11 @@ public class Mode_Builder : IGameMode
 
     void FillArea(Vector3Int min, Vector3Int max, BlockData block)
     {
+        if (block != null && !block.CanPlace)
+        {
+            Debug.LogWarning($"{block.blockName} cannot be placed in Builder mode.");
+            return;
+        }
         Vector3Int realMin = Vector3Int.Min(min, max);
         Vector3Int realMax = Vector3Int.Max(min, max);
         long volume = (long)(realMax.x - realMin.x + 1) * (realMax.y - realMin.y + 1) * (realMax.z - realMin.z + 1);
@@ -476,6 +494,8 @@ public class Mode_Builder : IGameMode
         if (currentTool == BrushType.Replace) info += $" [Palette: {replacePalette.Count}]";
         else info += $" [{currentShape}] [{currentFill}] [R:{brushRadius}]";
 
-        GUI.Label(new Rect(20, Screen.height - 50, 600, 30), $"{info} [F: Menu] | Slot {slotIndex + 1}");
+        GUI.Box(new Rect(10, 5, Mathf.Min(720f, Screen.width - 20f), 36), "");
+        GUI.Label(new Rect(20, 10, Mathf.Min(700f, Screen.width - 40f), 30),
+            $"{info} [F: Settings] [E / Tab: Items] | Slot {ctrl.currentSlotIndex + 1} | Infinite resources");
     }
 }

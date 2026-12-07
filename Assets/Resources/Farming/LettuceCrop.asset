@@ -1,0 +1,15 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670d1da1f5a87064b97b4c7d04330481, type: 3}
+  m_Name: LettuceCrop
+  blockName: Mature Lettuce
+  blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
+  blockColor: {r: 0.3, g: 0.75, b: 0.15, a: 1}
+  boundsMin: {x: 0.1, y: 0, z: 0.1}
+  boundsMax: {x: 0.9, y: 0.5, z: 0.9}
+  mainUV: {x: 1, y: 0}
+  cropHarvest: {fileID: 11400000, guid: e8c10000000040008000000000000001, type: 2}
+  cropSeed: {fileID: 11400000, guid: e8c10000000040008000000000000002, type: 2}

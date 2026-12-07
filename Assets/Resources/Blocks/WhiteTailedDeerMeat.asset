@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670d1da1f5a87064b97b4c7d04330481, type: 3}
+  m_Name: WhiteTailedDeerMeat
+  m_EditorClassIdentifier:
+  blockName: White-tailed Deer Meat
+  inventoryOnly: 1
+  itemType: 1
+  hungerRestored: 12
+  hungerSaturationBonus: 20
+  blockColor: {r: 0.58, g: 0.13, b: 0.17, a: 1}
+  tintWithBlockColor: 1
+  boundsMax: {x: 1, y: 0.45, z: 1}
+  mainUV: {x: 1, y: 0}

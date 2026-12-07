@@ -1,6 +1,7 @@
 using UnityEngine;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEngine.Rendering;
 
 public class BlockManager : MonoBehaviour
 {
@@ -25,6 +26,23 @@ public class BlockManager : MonoBehaviour
     private Dictionary<string, byte> nameToId = new Dictionary<string, byte>();
     private BlockData[] idToBlock;
 
+    internal static string GetAtlasTextureProperty(Material material)
+    {
+        if (material == null) return null;
+        Shader shader = material.shader;
+        for (int i = 0; i < shader.GetPropertyCount(); i++)
+        {
+            if (shader.GetPropertyType(i) != ShaderPropertyType.Texture ||
+                (shader.GetPropertyFlags(i) & ShaderPropertyFlags.MainTexture) == 0) continue;
+            string property = shader.GetPropertyName(i);
+            if (material.GetTexture(property) != null) return property;
+        }
+        if (material.HasProperty("_MainTex") && material.GetTexture("_MainTex") != null) return "_MainTex";
+        // The voxel Shader Graph uses an unexposed atlas slot.
+        const string voxelAtlas = "_SampleTexture2D_fee840bc78f3444cb4670ec8b44afe41_Texture_1_Texture2D";
+        return material.HasProperty(voxelAtlas) ? voxelAtlas : null;
+    }
+
     void Awake()
     {
         Instance = this;
@@ -33,13 +51,13 @@ public class BlockManager : MonoBehaviour
 
     void InitializeRegistry()
     {
+        ReleasePalette();
         nameToId.Clear();
         loadedBlocks.Clear();
-        colorPalette.Clear();
 
         // 1. Load Standard Blocks
         BlockData[] rawData = Resources.LoadAll<BlockData>("Blocks");
-        List<BlockData> allBlocks = rawData.OrderBy(b => b.name).ToList();
+        List<BlockData> allBlocks = rawData.Where(b => !b.inventoryOnly).OrderBy(b => b.name).ToList();
 
         // 2. Generate Runtime Palettes
         GenerateColors();
@@ -47,6 +65,13 @@ public class BlockManager : MonoBehaviour
 
         // Add them to the main list
         allBlocks.AddRange(colorPalette);
+        // Keep the original terrain IDs for legacy saves that do not carry a key table.
+        allBlocks.AddRange(rawData.Where(b => b.inventoryOnly).OrderBy(b => b.name));
+        // New ore blocks are appended so older saves without a key table retain their IDs.
+        allBlocks.AddRange(Resources.LoadAll<BlockData>("Ores").OrderBy(b => b.name));
+        // New craftable blocks must not shift older terrain IDs.
+        allBlocks.AddRange(Resources.LoadAll<BlockData>("CraftedBlocks").OrderBy(b => b.name));
+        allBlocks.AddRange(Resources.LoadAll<BlockData>("Farming").OrderBy(b => b.name));
 
         // 3. Register IDs
         idToBlock = new BlockData[256];
@@ -66,6 +91,28 @@ public class BlockManager : MonoBehaviour
 
             currentID++;
         }
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            VoxelItemDrop.ClearVisualCache();
+            ItemVisuals.ClearCache();
+            Instance = null;
+        }
+        ReleasePalette();
+    }
+
+    private void ReleasePalette()
+    {
+        foreach (BlockData block in colorPalette)
+        {
+            if (block == null) continue;
+            if (Application.isPlaying) Destroy(block);
+            else DestroyImmediate(block);
+        }
+        colorPalette.Clear();
     }
 
     void GenerateColors()

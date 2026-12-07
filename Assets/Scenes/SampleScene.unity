@@ -164,11 +164,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   pawnPrefab: {fileID: 2658411621565627148, guid: 3534c8de4dd94ad458c6f2b8867ade6b, type: 3}
-  initialSpawnCount: 5
+  initialSpawnCount: 2
   spawnRadius: 20
   initialSpawnDelay: 3
+  maxColonists: 4
+  dailyArrivals: 1
+  daysBetweenArrivals: 1
+  colonistsPerArrival: 1
+  arrivalRules: []
   preySpawnBiomes:
   - {fileID: 11400000, guid: 445cc32129782e846aac359ab0f2491d, type: 2}
+  - {fileID: 11400000, guid: 900338bdcedcea04f831ec42b4f55bec, type: 2}
+  - {fileID: 11400000, guid: 3a04ee722b3c5ff45a50cde46b6fc151, type: 2}
   preySpawnChance: 0.08
 --- !u!1 &330585543
 GameObject:
@@ -937,15 +944,15 @@ MonoBehaviour:
   bedrockBlock: {fileID: 11400000, guid: d0c417f1261d8e54bbd3e0f09f75e11b, type: 2}
   chunkDimensions: 8
   player: {fileID: 1975112088}
-  viewDistance: 8
-  verticalViewDistance: 6
-  extraPawnHeightAbove: 4
+  viewDistance: 10
+  verticalViewDistance: 8
+  extraPawnHeightAbove: 2
   unloadBuffer: 1
   showStreamingFog: 1
-  streamingFogColor: {r: 0.52, g: 0.62, b: 0.71, a: 1}
-  fogEncroachment: 19.6
+  streamingFogColor: {r: 0.7903168, g: 0.8503916, b: 0.9056604, a: 1}
+  fogEncroachment: 8.1
   fogOpaqueDepth: 1
-  fogTransitionSeconds: 1.25
+  fogTransitionSeconds: 0.75
   dayNight:
     enabled: 1
     sun: {fileID: 410087040}
@@ -955,6 +962,28 @@ MonoBehaviour:
     nightFog: {r: 0.065, g: 0.09, b: 0.16, a: 1}
     dayAmbient: {r: 0.46, g: 0.49, b: 0.54, a: 1}
     nightAmbient: {r: 0.09, g: 0.12, b: 0.21, a: 1}
+    daySky: {r: 0.18, g: 0.42, b: 0.78, a: 1}
+    nightSky: {r: 0.008, g: 0.016, b: 0.045, a: 1}
+    sunAngularRadius: 0.8
+    moonAngularRadius: 1.2
+  weather:
+    enabled: 1
+    firstRainHour: 10
+    rainHours: 4
+    dailyHourShift: 7
+    dropsPerSecond: 1000
+    fadeHours: 1.25
+    stormIntensityRange: {x: 0.35, y: 1}
+    skylightReduction: 0.2
+  sunlightLevel: 32
+  moonlightLevel: 4
+  skyLightRange: 10
+  leafSkyTransmission: 0.8
+  minimumTileBrightness: 0.005
+  lightingContrast: 1
+  blockLightBrightness: 1
+  lightingUpdateInterval: 0.25
+  lightingFrameBudgetMs: 1
   biomes:
   - {fileID: 11400000, guid: 3a04ee722b3c5ff45a50cde46b6fc151, type: 2}
   - {fileID: 11400000, guid: 88fc9bbe7803c8145b9fe25f15e3abb0, type: 2}
@@ -968,6 +997,8 @@ MonoBehaviour:
   globalScale: 0.01
   globalAmplitude: 40
   globalHeightOffset: 64
+  generateWaterPools: 1
+  generateOres: 1
   generateCaves: 1
   caveMinY: 0
   caveMaxY: -1
@@ -980,7 +1011,7 @@ MonoBehaviour:
     maxBottomDistance: -1
     minSurfaceDepth: 10
     maxSurfaceDepth: -1
-  caveThreshold: 0.66
+  caveThreshold: 0.741
   caveNoiseScale: 0.001
   caveDetailScale: 0.01
   generateThinTunnels: 1
@@ -1037,12 +1068,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c70fa2fc98581c5418287e8468908571, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  flowSpeed: 5
-  minLiquidLevel: 20
-  dropletThreshold: 30
+  flowSpeed: 4
+  minLiquidLevel: 10
+  dropletThreshold: 15
   waterReference: {fileID: 11400000, guid: 387cdfa061f1fc34baa76e0bcc565642, type: 2}
-  scanRadius: 8
-  maxMovesBeforeDeath: 12
+  scanRadius: 7
+  enableDropletEvaporation: 0
+  maxMovesBeforeDeath: 50
   maxUpdatesPerFrame: 5000
   isRunningUpdate: 0
 --- !u!114 &1387211313
@@ -1075,8 +1107,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   world: {fileID: 1387211310}
-  randomTicksPerChunk: 100
-  tickRate: 0.1
+  randomTicksPerChunk: 5
+  tickRate: 1
   maxTickMsPerFrame: 2
 --- !u!1 &1453326509
 GameObject:
@@ -1529,6 +1561,9 @@ MonoBehaviour:
   collisionMask:
     serializedVersion: 2
     m_Bits: 4294967295
+  auraRange: 5
+  auraBrightness: 0.35
+  auraColor: {r: 1, g: 0.92, b: 0.8, a: 1}
 --- !u!54 &1975112092
 Rigidbody:
   m_ObjectHideFlags: 0

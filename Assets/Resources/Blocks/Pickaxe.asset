@@ -13,7 +13,13 @@ MonoBehaviour:
   m_Name: Pickaxe
   m_EditorClassIdentifier: 
   blockName: Pickaxe
+  itemType: 2
   isWaterSource: 0
+  inventoryOnly: 0
+  hungerRestored: 0
+  hungerSaturationBonus: 0
+  hungerDrainMultiplier: 1
+  hungerDrainDuration: 0
   blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
   blockColor: {r: 1, g: 1, b: 1, a: 1}
   tintWithBlockColor: 1
@@ -21,14 +27,19 @@ MonoBehaviour:
   isLiquid: 0
   maxToolUses: 64
   durability: 1
+  craftingTier: 0
+  stationType: 0
   toolType: 1
   toolSpeedMultiplier: 2
+  isTreePart: 0
+  isTreeLeaf: 0
   preferredTool: 0
   requiresPreferredToolToDrop: 0
   boundsMin: {x: 0, y: 0, z: 0}
   boundsMax: {x: 1, y: 1, z: 1}
   isTransparent: 1
   cullSameTransparent: 0
+  lightIntensity: 0
   voxelModel: {fileID: 0}
   textureLayout: 0
   mainUV: {x: 0, y: 5}
@@ -43,3 +54,9 @@ MonoBehaviour:
   growsOn: {fileID: 0}
   maxGrowHeight: 0
   growsIntoStructure: {fileID: 0}
+  growsIntoBlock: {fileID: 0}
+  tilledBlock: {fileID: 0}
+  tillingSeeds: []
+  seedPlant: {fileID: 0}
+  cropHarvest: {fileID: 0}
+  cropSeed: {fileID: 0}

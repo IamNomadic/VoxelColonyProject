@@ -1,0 +1,506 @@
+Afghanistan
+Albania
+Algeria
+Andorra
+Angola
+Antigua and Barbuda
+Argentina
+Armenia
+Australia
+Austria
+Azerbaijan
+Bahamas
+Bahrain
+Bangladesh
+Barbados
+Belarus
+Belgium
+Belize
+Benin
+Bhutan
+Bolivia
+Bosnia and Herzegovina
+Botswana
+Brazil
+Brunei
+Bulgaria
+Burkina Faso
+Burundi
+Cabo Verde
+Cambodia
+Cameroon
+Canada
+Central African Republic
+Chad
+Chile
+China
+Colombia
+Comoros
+Congo
+Costa Rica
+Cote d'Ivoire
+Croatia
+Cuba
+Cyprus
+Czechia
+Democratic Republic of the Congo
+Denmark
+Djibouti
+Dominica
+Dominican Republic
+Ecuador
+Egypt
+El Salvador
+Equatorial Guinea
+Eritrea
+Estonia
+Eswatini
+Ethiopia
+Fiji
+Finland
+France
+Gabon
+Gambia
+Georgia
+Germany
+Ghana
+Greece
+Grenada
+Guatemala
+Guinea
+Guinea-Bissau
+Guyana
+Haiti
+Honduras
+Hungary
+Iceland
+India
+Indonesia
+Iran
+Iraq
+Ireland
+Israel
+Italy
+Jamaica
+Japan
+Jordan
+Kazakhstan
+Kenya
+Kiribati
+Kuwait
+Kyrgyzstan
+Laos
+Latvia
+Lebanon
+Lesotho
+Liberia
+Libya
+Liechtenstein
+Lithuania
+Luxembourg
+Madagascar
+Malawi
+Malaysia
+Maldives
+Mali
+Malta
+Marshall Islands
+Mauritania
+Mauritius
+Mexico
+Micronesia
+Moldova
+Monaco
+Mongolia
+Montenegro
+Morocco
+Mozambique
+Myanmar
+Namibia
+Nauru
+Nepal
+Netherlands
+New Zealand
+Nicaragua
+Niger
+Nigeria
+North Korea
+North Macedonia
+Norway
+Oman
+Pakistan
+Palau
+Palestine
+Panama
+Papua New Guinea
+Paraguay
+Peru
+Philippines
+Poland
+Portugal
+Qatar
+Romania
+Russia
+Rwanda
+Saint Kitts and Nevis
+Saint Lucia
+Saint Vincent and the Grenadines
+Samoa
+San Marino
+Sao Tome and Principe
+Saudi Arabia
+Senegal
+Serbia
+Seychelles
+Sierra Leone
+Singapore
+Slovakia
+Slovenia
+Solomon Islands
+Somalia
+South Africa
+South Korea
+South Sudan
+Spain
+Sri Lanka
+Sudan
+Suriname
+Sweden
+Switzerland
+Syria
+Tajikistan
+Tanzania
+Thailand
+Timor-Leste
+Togo
+Tonga
+Trinidad and Tobago
+Tunisia
+Turkey
+Turkmenistan
+Tuvalu
+Uganda
+Ukraine
+United Arab Emirates
+United Kingdom
+United States
+Uruguay
+Uzbekistan
+Vanuatu
+Vatican City
+Venezuela
+Vietnam
+Yemen
+Zambia
+Zimbabwe
+Abyss
+Arch
+Archipelago
+Arroyo
+Atoll
+Badlands
+Bank
+Bar
+Basin
+Bay
+Bayou
+Beach
+Bluff
+Bog
+Bottom
+Boulder
+Brook
+Butte
+Caldera
+Canyon
+Cape
+Cascades
+Cave
+Cavern
+Channel
+Chasm
+Cirque
+Cliff
+Coast
+Col
+Crater
+Creek
+Crest
+Crag
+Crossing
+Dale
+Dell
+Delta
+Desert
+Divide
+Downs
+Dune
+Escarpment
+Estuary
+Falls
+Fen
+Field
+Fjord
+Flat
+Floodplain
+Forest
+Fork
+Geyser
+Glade
+Glacier
+Glen
+Gorge
+Grotto
+Grove
+Gulch
+Gulf
+Gully
+Harbor
+Headland
+Heath
+Highlands
+Hill
+Hollow
+Hot Spring
+Inlet
+Island
+Isle
+Isthmus
+Jungle
+Lagoon
+Lake
+Ledge
+Marsh
+Meadow
+Mesa
+Moor
+Morass
+Mountain
+Oasis
+Ocean
+Orchard
+Outcrop
+Pass
+Peak
+Peninsula
+Plain
+Plateau
+Pond
+Pool
+Prairie
+Promontory
+Rapids
+Ravine
+Reef
+Reservoir
+Ridge
+River
+Sandbar
+Savanna
+Sea
+Shallows
+Shore
+Sinkhole
+Slope
+Sound
+Spring
+Steppe
+Stone
+Strait
+Stream
+Summit
+Swamp
+Thicket
+Tidepool
+Timberland
+Tor
+Tundra
+Vale
+Valley
+Volcano
+Wadi
+Waterfall
+Wetland
+Wilderness
+Woodland
+Alcove
+Alluvial Fan
+Alpine Meadow
+Alpine Ridge
+Ash Plain
+Avalanche Basin
+Backwater
+Bamboo Forest
+Barrier Island
+Basalt Columns
+Beaver Pond
+Birch Grove
+Black Sand Beach
+Blowhole
+Blue Hole
+Brackish Marsh
+Briar Patch
+Brushland
+Cedar Grove
+Chalk Cliffs
+Cloud Forest
+Coastal Dunes
+Coral Garden
+Cove
+Crater Lake
+Creekbed
+Crystal Cave
+Cypress Swamp
+Deepwood
+Dry Lake
+Dry Riverbed
+Earth Pillars
+Ebb Tide Flats
+Evergreen Forest
+Fern Gully
+Fir Forest
+Fissure
+Flooded Cavern
+Flower Meadow
+Foothills
+Fossil Beds
+Freshwater Spring
+Frozen Lake
+Frozen Tundra
+Ghost Forest
+Glacial Lake
+Grassland
+Gravel Bar
+Greenbelt
+Hanging Valley
+Hayfield
+Hidden Cove
+Ice Cave
+Icefield
+Inland Sea
+Ironwood Grove
+Karst
+Kelp Forest
+Knoll
+Lakeshore
+Lava Field
+Lava Tube
+Limestone Cave
+Lowlands
+Mangrove Forest
+Mangrove Swamp
+Marshland
+Mineral Spring
+Moonlit Cove
+Moss Garden
+Mossy Glen
+Mudflat
+Natural Bridge
+Oak Grove
+Old Growth Forest
+Petrified Forest
+Pine Forest
+Pine Grove
+Pit Cave
+Pothole
+Rainforest
+Redwood Forest
+Riverbank
+Riverbend
+River Delta
+River Valley
+Rock Garden
+Rocky Shore
+Salt Flats
+Salt Marsh
+Salt Pan
+Sand Dunes
+Sandstone Arch
+Sea Cave
+Sea Cliffs
+Sea Stack
+Seagrass Meadow
+Sequoia Grove
+Shale Ridge
+Shell Beach
+Sink
+Snowfield
+Stone Arch
+Stone Circle
+Stone Forest
+Subterranean Lake
+Sunken Forest
+Taiga
+Tidal Creek
+Tidal Flats
+Tidal Marsh
+Treeline
+Underground River
+Uplands
+Verdant Basin
+Volcanic Field
+Water Meadow
+Waterhole
+Waterway
+Wildflower Meadow
+Willow Grove
+Wind Gap
+Wooded Hills
+Amazon River
+Angel Falls
+Aral Sea
+Atlas Mountains
+Aurora Basin
+Baikal Lake
+Baltic Sea
+Black Forest
+Black Sea
+Blue Mountains
+Carpathian Mountains
+Caribbean Sea
+Caspian Sea
+Colorado River
+Coral Sea
+Dead Sea
+Danube River
+Death Valley
+Denali
+Drakensberg
+Everglades
+Gobi Desert
+Grand Canyon
+Great Barrier Reef
+Great Salt Lake
+Greenland Ice Sheet
+Gulf of California
+Himalayas
+Hudson Bay
+Iguazu Falls
+Kalahari Desert
+Lake Victoria
+Loch Ness
+Mekong River
+Mediterranean Sea
+Mojave Desert
+Mount Fuji
+Mount Kilimanjaro
+Mount Olympus
+Namib Desert
+Niagara Falls
+Nile River
+Painted Desert
+Patagonia
+Red Sea
+Rocky Mountains
+Sahara Desert
+Serengeti
+Siberian Taiga
+Sierra Nevada
+Sonoran Desert
+Sundarbans
+Table Mountain
+Tibetan Plateau
+Victoria Falls
+White Cliffs
+Yellowstone
+Yosemite Valley

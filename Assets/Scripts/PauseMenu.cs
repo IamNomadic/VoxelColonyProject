@@ -76,22 +76,18 @@ public class PauseMenu : MonoBehaviour
 
     public void OnExitButton()
     {
-        SceneManager.LoadScene("Title");
         Source.PlayOneShot(ButtonPressed);
-		
-
+        ReturnToTitle();
     }
     public void OnDeathExit()
     {
         Source.PlayOneShot(ButtonPressed);
-        StartCoroutine(ReturnToTitle());
+        ReturnToTitle();
     }
     
     void ExitGame()
     {
-        Time.timeScale = 1;
-        
-        SceneManager.LoadScene(0);
+        ReturnToTitle();
 
     }
     IEnumerator RestartGame()
@@ -100,9 +96,19 @@ public class PauseMenu : MonoBehaviour
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
-    IEnumerator ReturnToTitle()
+    void ReturnToTitle()
     {
-        yield return new WaitForSeconds(0f);
-        
+        VoxelWorld world = FindFirstObjectByType<VoxelWorld>();
+        if (world == null)
+        {
+            Debug.LogError("Cannot return to title: no world was found.");
+            return;
+        }
+        if (!world.TryReturnToTitle(out string message, pauseMenu))
+        {
+            Debug.LogError(message);
+            return;
+        }
+        GameIsPaused = false;
     }
 }

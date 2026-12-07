@@ -59,6 +59,7 @@ public partial class Mode_Commander : IGameMode
     private Vector3Int craftStation;
     private Vector2 craftScroll;
     private CraftingRecipe[] craftRecipes;
+    private CraftingRecipe selectedCraftRecipe;
 
     public string ModeName => "Commander";
     public bool HandlesEscape => currentState != CommanderState.Normal || isDraggingSelect || showCraftStation;
@@ -118,6 +119,7 @@ public partial class Mode_Commander : IGameMode
             showCraftStation = false;
             return;
         }
+
         if (currentState != CommanderState.Menu || managementTab != ManagementTab.Inventory)
             ClearInventoryDrag();
         if (requestedFocusPawn != null)
@@ -323,6 +325,7 @@ public partial class Mode_Commander : IGameMode
         Vector3 mouse = Input.mousePosition;
         var point = new Vector2(mouse.x, Screen.height - mouse.y);
         return RosterRect.Contains(point) || CommandBarRect.Contains(point) ||
+               (ShowZoneToolbar && ZoneToolbarRect.Contains(point)) ||
                (showCraftStation && currentState == CommanderState.Normal &&
                 GetManagementRect(Screen.width, RosterRect, CommandBarRect).Contains(point)) ||
                (currentState == CommanderState.Menu && ManagementRect.Contains(point));
@@ -340,6 +343,7 @@ public partial class Mode_Commander : IGameMode
                 ShowOrderMessage("Cancel crafting before possessing this colonist.");
                 return;
             }
+
             ctrl.PossessPawn(selectedPawns[0]);
             selectedPawns.Clear();
             return;
@@ -474,11 +478,14 @@ public partial class Mode_Commander : IGameMode
                 Pawn hunter = selectedPawns[0];
                 bool cancel = pawn.ManualHunter == hunter;
                 if (pawn.SetManualHunter(cancel ? null : hunter))
-                    ShowOrderMessage(cancel ? $"Hunt cancelled for {pawn.DisplayName}."
+                    ShowOrderMessage(cancel
+                        ? $"Hunt cancelled for {pawn.DisplayName}."
                         : $"{PawnLabel(hunter)} will hunt {pawn.DisplayName}.");
             }
+
             return;
         }
+
         if (pawn == null && hitWorld && hit.collider.GetComponentInParent<Chunk>() != null)
         {
             Vector3Int cell = Vector3Int.FloorToInt(hit.point - hit.normal * 0.05f);
@@ -488,18 +495,22 @@ public partial class Mode_Commander : IGameMode
                 if (currentState == CommanderState.Menu) CloseMenuAndReturnToNormal();
                 craftStation = cell;
                 craftRecipes = CraftingRecipe.LoadAll();
+                selectedCraftRecipe = null;
+                selectedCraftBill = null;
                 craftScroll = Vector2.zero;
                 showCraftStation = true;
                 return;
             }
         }
+
         if (!CanWork(pawn) && TrySelectArea(ray, hitWorld, hit)) return;
 
         if (currentState == CommanderState.Menu)
         {
             if (managementTab == ManagementTab.Zones) selectedZone = null;
-            if (managementTab == ManagementTab.Orders) selectedOrder = null;
+            if (managementTab == ManagementTab.Zones || managementTab == ManagementTab.Orders) selectedOrder = null;
         }
+
         selectedAreaFace = -1;
         SelectPawn(pawn, shiftHeld);
     }
@@ -651,6 +662,8 @@ public partial class Mode_Commander : IGameMode
     {
         if (def == JobDef.Mine)
             return Vector3Int.FloorToInt(hit.point - (hit.normal * 0.05f));
+        else if (def == JobDef.Place)
+            return GameModeController.GetPlacementCell(hit.point, hit.normal);
         else
             return Vector3Int.FloorToInt(hit.point + (hit.normal * 0.05f));
     }
@@ -674,12 +687,14 @@ public partial class Mode_Commander : IGameMode
 
         order.Name += $" #{++nextOrderNumber}";
         foreach (Pawn pawn in selectedPawns)
-            if (CanWork(pawn)) order.SetWorker(pawn.JobTracker, true);
+            if (CanWork(pawn))
+                order.SetWorker(pawn.JobTracker, true);
 
         colonyOrders.Add(order);
         selectedOrder = order;
+        selectedZone = null;
         selectedAreaFace = -1;
-        OpenManagement(ManagementTab.Orders);
+        OpenManagement(ManagementTab.Zones);
         string assignment = order.WorkerCount switch
         {
             0 => "No workers assigned.",
@@ -687,12 +702,13 @@ public partial class Mode_Commander : IGameMode
             _ => $"{order.WorkerCount} workers assigned."
         };
         ShowOrderMessage($"{order.Name}: {assignment}" +
-            (order.NeedsMaterial ? " Choose its material in Orders." : ""));
+                         (order.NeedsMaterial ? " Choose its material in Zones." : ""));
     }
 
     private static bool CanWork(Pawn pawn)
     {
-        return pawn != null && pawn.IsControllable && pawn.isActiveAndEnabled && !pawn.IsPossessed && pawn.JobTracker != null &&
+        return pawn != null && pawn.IsControllable && pawn.isActiveAndEnabled && !pawn.IsPossessed &&
+               pawn.JobTracker != null &&
                (pawn.stats == null || !pawn.stats.dead);
     }
 
@@ -706,6 +722,20 @@ public partial class Mode_Commander : IGameMode
     // GUI RENDERING
     // ==========================================
     public void OnGUI()
+    {
+        GUISkin previousSkin = GUI.skin;
+        try
+        {
+            GUI.skin = CommanderSkin;
+            DrawCommanderGUI();
+        }
+        finally
+        {
+            GUI.skin = previousSkin;
+        }
+    }
+
+    private void DrawCommanderGUI()
     {
         if (isDraggingSelect && selectionDragStarted)
         {
@@ -722,12 +752,15 @@ public partial class Mode_Commander : IGameMode
 
         if (showZones && Event.current.type == EventType.Repaint)
             foreach (PawnZone zone in colonyZones)
-                if (zone.ShowOutline && !(currentState == CommanderState.Menu && managementTab == ManagementTab.Zones && zone == selectedZone))
+                if (zone.ShowOutline && !(currentState == CommanderState.Menu && managementTab == ManagementTab.Zones &&
+                                          zone == selectedZone))
                     DrawTargetPreviewGUI(zone.min, zone.max, zone.OutlineColor);
         if (showOrders && Event.current.type == EventType.Repaint)
             foreach (var order in colonyOrders)
                 if (order.ShowOutline && !order.IsCancelled &&
-                    !(currentState == CommanderState.Menu && managementTab == ManagementTab.Orders && order == selectedOrder))
+                    !(currentState == CommanderState.Menu && (managementTab == ManagementTab.Orders ||
+                                                              managementTab == ManagementTab.Zones &&
+                                                              selectedZone == null) && order == selectedOrder))
                     DrawTargetPreviewGUI(order.Min, order.Max, order.IsComplete ? Color.gray : GetJobColor(order.Kind));
         if (Event.current.type == EventType.Repaint) DrawSelectedArea();
         if (Event.current.type == EventType.Repaint && ctrl.mainCamera != null)
@@ -754,49 +787,106 @@ public partial class Mode_Commander : IGameMode
         GUI.enabled = wasEnabled;
     }
 
-    private void DrawCraftStation()
+    private void DrawCraftStation(bool handCrafting = false)
     {
+        craftRecipes ??= CraftingRecipe.LoadAll();
         Rect panel = GetManagementRect(Screen.width, RosterRect, CommandBarRect);
         if (panel.width <= 16f || panel.height <= 12f) return;
         GUILayout.BeginArea(panel, GUI.skin.box);
-        BlockData station = ctrl.world.IsBlockPositionLoaded(craftStation) ? ctrl.world.GetBlock(craftStation) : null;
+        BlockData station = !handCrafting && ctrl.world.IsBlockPositionLoaded(craftStation)
+            ? ctrl.world.GetBlock(craftStation)
+            : null;
         GUILayout.BeginHorizontal();
-        GUILayout.Label(station != null && station.craftingTier > 0
-            ? $"{station.blockName} - tier {station.craftingTier}" : "Station unavailable");
-        if (GUILayout.Button("Close", GUILayout.Width(60f))) showCraftStation = false;
+        GUILayout.Label(handCrafting
+            ? "Hand crafting - tier 0"
+            : station != null && station.craftingTier > 0
+                ? $"{station.blockName} - tier {station.craftingTier}"
+                : "Station unavailable");
+        if (GUILayout.Button("Close", GUILayout.Width(60f)))
+        {
+            showCraftStation = false;
+            if (handCrafting) currentState = CommanderState.Normal;
+        }
+
         GUILayout.EndHorizontal();
         Pawn worker = selectedPawns.Count == 1 && CanWork(selectedPawns[0]) ? selectedPawns[0] : null;
-        GUILayout.Label(worker != null ? $"Worker: {PawnLabel(worker)}" : "Select one colonist.");
+        GUILayout.Label(handCrafting
+            ? worker != null ? $"Worker: {PawnLabel(worker)}" : "Select one colonist."
+            : "Bills run automatically for colonists with Crafting work enabled.");
         if (worker != null)
         {
-            string status = worker.JobTracker.CraftStatus(craftStation);
+            string status = worker.JobTracker.CraftStatus(craftStation, handCrafting);
             if (status != null) GUILayout.Label(status);
-            if (GUILayout.Button("Cancel this colonist's crafting at station"))
-                ShowOrderMessage(worker.JobTracker.CancelCraft(craftStation) ? "Crafting cancelled." : "No crafting order to cancel.");
+            if (GUILayout.Button(handCrafting ? "Cancel hand crafting" : "Cancel current batch (bill remains)"))
+                ShowOrderMessage(worker.JobTracker.CancelCraft(craftStation, handCrafting)
+                    ? "Crafting cancelled."
+                    : "No crafting order to cancel.");
         }
+
         craftScroll = GUILayout.BeginScrollView(craftScroll);
+        if (!handCrafting) DrawStationBills(station, worker);
+        int columns = CraftGridColumns(panel.width);
+        int count = 0;
+        bool rowOpen = false;
         foreach (CraftingRecipe recipe in craftRecipes)
         {
+            if ((recipe.tier == 0) != handCrafting ||
+                (!handCrafting && !recipe.CanCraftAt(station))) continue;
             bool valid = recipe.IsValid(out string error);
-            GUILayout.BeginVertical(GUI.skin.box);
-            GUILayout.Label(valid
-                ? $"{recipe.name}: {recipe.outputCount} x {recipe.output.blockName} (tier {recipe.tier}, {recipe.craftSeconds:0.#}s)"
-                : error);
-            if (valid)
+            if (count % columns == 0)
             {
-                foreach (var ingredient in recipe.ingredients)
-                    GUILayout.Label($"{ingredient.count} x {ingredient.item.blockName}");
+                GUILayout.BeginHorizontal();
+                rowOpen = true;
+            }
+
+            Color previous = GUI.backgroundColor;
+            if (selectedCraftRecipe == recipe) GUI.backgroundColor = new Color(0.86f, 1f, 0.72f);
+            if (GUILayout.Button(new GUIContent(valid ? "" : "!", valid ? CraftRecipeDescription(recipe) : error),
+                    GUILayout.Width(CraftGridCellSize), GUILayout.Height(CraftGridCellSize)))
+            {
+                selectedCraftRecipe = recipe;
+                selectedCraftBill = null;
+            }
+
+            GUI.backgroundColor = previous;
+            Rect cell = GUILayoutUtility.GetLastRect();
+            if (valid)
+                ItemVisuals.DrawIcon(new Rect(cell.x + 5f, cell.y + 5f, cell.width - 10f, cell.height - 10f),
+                    recipe.output);
+            count++;
+            if (count % columns == 0)
+            {
+                GUILayout.EndHorizontal();
+                rowOpen = false;
+            }
+        }
+
+        if (rowOpen) GUILayout.EndHorizontal();
+        if (count == 0) GUILayout.Label("No recipes available for this crafting mode.");
+        if (selectedCraftRecipe != null && (selectedCraftRecipe.tier == 0) == handCrafting &&
+            selectedCraftRecipe.CanCraftAt(station))
+        {
+            bool valid = selectedCraftRecipe.IsValid(out string error);
+            GUILayout.Space(6f);
+            GUILayout.Label(valid ? CraftRecipeDescription(selectedCraftRecipe) : error,
+                new GUIStyle(GUI.skin.label) { wordWrap = true });
+            if (!handCrafting)
+                DrawAddCraftBill(station);
+            else
+            {
                 bool enabled = GUI.enabled;
-                GUI.enabled = enabled && worker != null && station != null && station.craftingTier >= recipe.tier;
+                GUI.enabled = enabled && valid && worker != null &&
+                              selectedCraftRecipe.CanCraftAt(station);
                 if (GUILayout.Button("Craft"))
                 {
                     try
                     {
-                        CraftingRecipe.Resolve(recipe.name);
+                        CraftingRecipe.Resolve(selectedCraftRecipe.name);
                         worker.JobTracker.ClearJobs();
-                        worker.JobTracker.QueueJob(new Job(JobDef.Craft, craftStation)
-                            { Recipe = recipe, CraftStation = station });
-                        ShowOrderMessage($"{PawnLabel(worker)} ordered to craft {recipe.name}.");
+                        worker.JobTracker.QueueJob(
+                            new Job(JobDef.Craft, handCrafting ? worker.LogicalGridPos : craftStation)
+                                { Recipe = selectedCraftRecipe, CraftStation = station });
+                        ShowOrderMessage($"{PawnLabel(worker)} ordered to craft {selectedCraftRecipe.name}.");
                     }
                     catch (System.IO.InvalidDataException ex)
                     {
@@ -804,13 +894,41 @@ public partial class Mode_Commander : IGameMode
                         ShowOrderMessage(ex.Message);
                     }
                 }
+
                 GUI.enabled = enabled;
             }
-            GUILayout.EndVertical();
         }
-        if (craftRecipes.Length == 0) GUILayout.Label("No recipes found in Resources/CraftingRecipes.");
+        else GUILayout.Label("Select a recipe.");
+
         GUILayout.EndScrollView();
         GUILayout.EndArea();
+        if (!string.IsNullOrEmpty(GUI.tooltip) && Event.current.type == EventType.Repaint)
+        {
+            var style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, wordWrap = true };
+            float width = Mathf.Min(240f, Screen.width - 20f);
+            float height = style.CalcHeight(new GUIContent(GUI.tooltip), width);
+            Vector2 mouse = Event.current.mousePosition;
+            float x = Mathf.Clamp(mouse.x + 16f, 0f, Mathf.Max(0f, Screen.width - width));
+            float y = Mathf.Clamp(mouse.y + 16f, 0f, Mathf.Max(0f, Screen.height - height));
+            GUI.Box(new Rect(x, y, width, height), GUI.tooltip, style);
+        }
+    }
+
+    private const float CraftGridCellSize = 52f;
+
+    private static int CraftGridColumns(float panelWidth)
+        => Mathf.Max(1, Mathf.FloorToInt((panelWidth - 36f) / (CraftGridCellSize + 4f)));
+
+    private static string CraftRecipeDescription(CraftingRecipe recipe)
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append(recipe.name).Append("\n").Append(recipe.outputCount).Append(" x ")
+            .Append(recipe.output.blockName).Append("  |  Tier ").Append(recipe.tier)
+            .Append(recipe.tier > 0 ? " " + recipe.stationType : "")
+            .Append("  |  ").Append(recipe.craftSeconds.ToString("0.#")).Append("s\nIngredients:");
+        foreach (var ingredient in recipe.ingredients)
+            text.Append("\n").Append(ingredient.count).Append(" x ").Append(ingredient.item.blockName);
+        return text.ToString();
     }
 
     private static string PawnLabel(Pawn pawn) => pawn.DisplayName;
@@ -822,19 +940,62 @@ public partial class Mode_Commander : IGameMode
         GUI.DrawTexture(rect, Texture2D.whiteTexture);
         GUI.color = previous;
     }
-    private const float RosterHeaderWidth = 94f;
+
     private const float RosterCardWidth = 130f;
     private const float RosterPadding = 8f;
     private const float RosterNameHeight = 36f;
     private const float RosterCardHeight = 70f;
     private static GUIStyle rosterNameStyle;
     private static GUIStyle rosterTooltipStyle;
+    private readonly Dictionary<Pawn, RosterLabel> rosterLabels = new Dictionary<Pawn, RosterLabel>();
+    private readonly List<Pawn> staleRosterLabels = new List<Pawn>();
+
+    private sealed class RosterLabel
+    {
+        internal string Name;
+        internal bool Selected;
+        internal Font Font;
+        internal int FontSize;
+        internal GUIContent Content;
+        internal bool Truncated;
+    }
+
+    private RosterLabel GetRosterLabel(Pawn pawn, float width)
+    {
+        string name = pawn.FirstName;
+        bool selected = selectedPawns.Contains(pawn);
+        if (rosterLabels.TryGetValue(pawn, out RosterLabel cached) && cached.Name == name &&
+            cached.Selected == selected && cached.Font == rosterNameStyle.font &&
+            cached.FontSize == rosterNameStyle.fontSize) return cached;
+
+        string label = $"{(selected ? "> " : "")}{name}";
+        var content = new GUIContent(label);
+        bool truncated = rosterNameStyle.CalcHeight(content, width) > RosterNameHeight;
+        if (truncated)
+        {
+            int[] characters = System.Globalization.StringInfo.ParseCombiningCharacters(label);
+            for (int end = characters.Length - 1; end >= 0; end--)
+            {
+                content.text = label.Substring(0, characters[end]).TrimEnd() + "...";
+                if (rosterNameStyle.CalcHeight(content, width) <= RosterNameHeight) break;
+            }
+        }
+
+        var result = new RosterLabel
+        {
+            Name = name, Selected = selected, Content = content, Truncated = truncated,
+            Font = rosterNameStyle.font, FontSize = rosterNameStyle.fontSize
+        };
+        rosterLabels[pawn] = result;
+        return result;
+    }
+
     private Rect RosterRect => GetRosterRect(Screen.width, roster.Count);
 
     private static Rect GetRosterRect(float screenWidth, int pawnCount)
     {
         float width = Mathf.Min(Mathf.Max(0f, screenWidth - 20f),
-            RosterHeaderWidth + pawnCount * RosterCardWidth + 2f * RosterPadding);
+            pawnCount * RosterCardWidth + 2f * RosterPadding);
         return new Rect((screenWidth - width) * 0.5f, 10f, width, 96f);
     }
 
@@ -842,6 +1003,12 @@ public partial class Mode_Commander : IGameMode
     private const float PanelMargin = 10f;
     private const float CommandBarHeight = 156f;
     private static Rect CommandBarRect => GetCommandBarRect(Screen.width, Screen.height);
+    private bool ShowZoneToolbar => currentState == CommanderState.Menu && managementTab == ManagementTab.Zones;
+    private Rect ZoneToolbarRect => GetZoneToolbarRect(CommandBarRect);
+    private Rect ManagementBarRect => ShowZoneToolbar ? ZoneToolbarRect : CommandBarRect;
+
+    private static Rect GetZoneToolbarRect(Rect bar)
+        => new Rect(bar.x, Mathf.Max(0f, bar.y - 68f), bar.width, Mathf.Min(64f, bar.y));
 
     private static Rect GetCommandBarRect(float screenWidth, float screenHeight)
     {
@@ -857,17 +1024,20 @@ public partial class Mode_Commander : IGameMode
             if (pawn != null && pawn.IsControllable && (pawn.stats == null || !pawn.stats.dead))
                 roster.Add(pawn);
         roster.Sort((a, b) => a.GetInstanceID().CompareTo(b.GetInstanceID()));
+        staleRosterLabels.Clear();
+        foreach (Pawn pawn in rosterLabels.Keys)
+            if (pawn == null || !roster.Contains(pawn))
+                staleRosterLabels.Add(pawn);
+        foreach (Pawn pawn in staleRosterLabels) rosterLabels.Remove(pawn);
     }
 
     private void DrawPawnRoster()
     {
+        if (roster.Count == 0) return;
         Rect panel = RosterRect;
         GUI.Box(panel, "");
-        GUI.Label(new Rect(panel.x + RosterPadding, panel.y + 2f, RosterHeaderWidth, 62),
-            $"PAWNS ({roster.Count})\nShift-click: add\nDouble-click:\nfocus");
-        if (roster.Count == 0) return;
-        Rect view = new Rect(panel.x + RosterPadding + RosterHeaderWidth, panel.y + 3f,
-            Mathf.Max(1f, panel.width - RosterHeaderWidth - 2f * RosterPadding), panel.height - 6f);
+        Rect view = new Rect(panel.x + RosterPadding, panel.y + 3f,
+            Mathf.Max(1f, panel.width - 2f * RosterPadding), panel.height - 6f);
         Rect content = new Rect(0, 0, roster.Count * RosterCardWidth, RosterCardHeight);
         Event input = Event.current;
         Vector2 pointer = input.mousePosition;
@@ -878,8 +1048,9 @@ public partial class Mode_Commander : IGameMode
             wordWrap = true, clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft,
             richText = false, padding = new RectOffset(4, 4, 0, 0)
         };
-        bool rosterClick = GUI.enabled && (currentState == CommanderState.Normal || currentState == CommanderState.Menu) &&
-            input.type == EventType.MouseDown && input.button == 0 && view.Contains(pointer);
+        bool rosterClick = GUI.enabled &&
+                           (currentState == CommanderState.Normal || currentState == CommanderState.Menu) &&
+                           input.type == EventType.MouseDown && input.button == 0 && view.Contains(pointer);
         rosterScroll = GUI.BeginScrollView(view, rosterScroll, content, false, false,
             GUI.skin.horizontalScrollbar, GUIStyle.none);
         for (int i = 0; i < roster.Count; i++)
@@ -895,19 +1066,9 @@ public partial class Mode_Commander : IGameMode
                 input.Use();
             }
 
-            string label = $"{(selectedPawns.Contains(pawn) ? "> " : "")}{i + 1}. {PawnLabel(pawn)}";
-            var nameContent = new GUIContent(label);
-            if (rosterNameStyle.CalcHeight(nameContent, entry.width) > entry.height)
-            {
-                if (showTooltip && card.Contains(input.mousePosition)) hoveredName = PawnLabel(pawn);
-                var characters = System.Globalization.StringInfo.ParseCombiningCharacters(label);
-                for (int end = characters.Length - 1; end >= 0; end--)
-                {
-                    nameContent.text = label.Substring(0, characters[end]).TrimEnd() + "...";
-                    if (rosterNameStyle.CalcHeight(nameContent, entry.width) <= entry.height) break;
-                }
-            }
-            GUI.Label(entry, nameContent, rosterNameStyle);
+            RosterLabel label = GetRosterLabel(pawn, entry.width);
+            if (label.Truncated && showTooltip && card.Contains(input.mousePosition)) hoveredName = label.Name;
+            GUI.Label(entry, label.Content, rosterNameStyle);
 
             DrawPawnVitals(pawn, new Rect(entry.x, RosterNameHeight + 1f, entry.width, 16f));
         }
@@ -964,13 +1125,32 @@ public partial class Mode_Commander : IGameMode
         }
 
         Pawn pawn = settingsPawn;
-        Rect heading = GUILayoutUtility.GetRect(new GUIContent($"{PawnLabel(pawn)} settings"), GUI.skin.label);
+        var headingContent = new GUIContent($"{PawnLabel(pawn)} settings");
+        var headingStyle = new GUIStyle(GUI.skin.label) { wordWrap = true };
+        Rect heading = GUILayoutUtility.GetRect(headingContent, headingStyle, GUILayout.ExpandWidth(true));
         DrawPawnTint(heading, pawn);
-        GUI.Label(heading, $"{PawnLabel(pawn)} settings");
+        GUI.Label(heading, headingContent, headingStyle);
         DrawPawnVitals(pawn, GUILayoutUtility.GetRect(100f, 16f));
         GUILayout.Space(17f);
+        GUILayout.Label("Work priorities: 1 is highest, Off disables automatic work.");
+        GUILayout.Label("Assigned work is chosen after direct commands; current tasks finish first.");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.Hunt, "Hunting");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.Mine, "Mining");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.Build, "Building");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.ChopTrees, "Cutting trees");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.Grow, "Growing");
+        DrawWorkPriority(pawn.JobTracker, PawnWorkType.Craft, "Crafting");
+        GUILayout.Label($"Eat when hunger is at or below {pawn.autoEatHungerPercent}%");
+        pawn.autoEatHungerPercent = Mathf.RoundToInt(GUILayout.HorizontalSlider(pawn.autoEatHungerPercent, 0f, 100f));
         pawn.collectVisibleDropsWhenIdle =
             GUILayout.Toggle(pawn.collectVisibleDropsWhenIdle, "Collect visible drops while idle");
+        bool buildPaths = GUILayout.Toggle(pawn.buildPaths, "Build paths using inventory blocks");
+        if (buildPaths != pawn.buildPaths)
+        {
+            pawn.buildPaths = buildPaths;
+            pawn.JobTracker.InvalidatePath();
+        }
+
         GUILayout.Label("Mining pickup");
         MiningPickupMode pickup = (MiningPickupMode)GUILayout.SelectionGrid((int)pawn.miningPickup, pickupOptions, 3);
         if (pickup != pawn.miningPickup)
@@ -989,6 +1169,78 @@ public partial class Mode_Commander : IGameMode
         foreach (PawnZone zone in pawn.Zones) GUILayout.Label($"Assigned: {zone.Name}");
     }
 
+    private static readonly string[] workPriorityOptions = { "Off", "1", "2", "3", "4" };
+
+    private static readonly PawnWorkType[] workPriorityTypes =
+    {
+        PawnWorkType.Hunt, PawnWorkType.Mine, PawnWorkType.Build, PawnWorkType.ChopTrees, PawnWorkType.Grow,
+        PawnWorkType.Craft
+    };
+
+    private static readonly string[] workPriorityLabels =
+        { "Hunting", "Mining", "Building", "Trees", "Growing", "Crafting" };
+
+    private const float WorkPriorityCellSize = 36f;
+    private const float WorkPriorityColumnWidth = 50f;
+
+    private static void DrawWorkPriority(PawnJobTracker tracker, PawnWorkType type, string label)
+    {
+        GUILayout.BeginHorizontal();
+        GUILayout.Label(label, GUILayout.Width(90f));
+        int previous = tracker.GetWorkPriority(type);
+        for (int i = 0; i < workPriorityOptions.Length; i++)
+            if (GUILayout.Button(i == previous ? $"[{workPriorityOptions[i]}]" : workPriorityOptions[i],
+                    PriorityStyle(i), GUILayout.ExpandWidth(true)))
+                tracker.SetWorkPriority(type, i);
+        GUILayout.EndHorizontal();
+    }
+
+    private void DrawWorkPriorities()
+    {
+        GUILayout.Label("WORK PRIORITIES");
+        GUILayout.Label("Click to change. 1 is highest; Off disables work.");
+        GUILayout.Label("Off: gray  |  1: red  |  2: amber  |  3: green  |  4: blue");
+        GUILayout.Label("Assign areas separately. Current tasks finish first.");
+        if (roster.Count == 0)
+        {
+            GUILayout.Label("No pawns in the colony.");
+            return;
+        }
+
+        detailScroll = GUILayout.BeginScrollView(detailScroll);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Pawn", GUILayout.Width(130f));
+        foreach (string label in workPriorityLabels) GUILayout.Label(label, GUILayout.Width(WorkPriorityColumnWidth));
+        GUILayout.EndHorizontal();
+        foreach (Pawn pawn in roster)
+        {
+            if (pawn == null) continue;
+            GUILayout.BeginHorizontal();
+            Rect nameRect = GUILayoutUtility.GetRect(130f, WorkPriorityCellSize, GUILayout.Width(130f));
+            DrawPawnTint(nameRect, pawn);
+            GUI.Label(nameRect, new GUIContent(PawnLabel(pawn), pawn.DisplayName));
+            foreach (PawnWorkType type in workPriorityTypes)
+            {
+                var tracker = pawn.JobTracker;
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && tracker != null;
+                int priority = tracker != null ? tracker.GetWorkPriority(type) : 0;
+                GUILayout.BeginVertical(GUILayout.Width(WorkPriorityColumnWidth));
+                if (GUILayout.Button(workPriorityOptions[priority], WorkGridPriorityStyle(priority),
+                        GUILayout.Width(WorkPriorityCellSize), GUILayout.Height(WorkPriorityCellSize)))
+                    tracker.SetWorkPriority(type, NextWorkPriority(priority));
+                GUILayout.EndVertical();
+                GUI.enabled = enabled;
+            }
+
+            GUILayout.EndHorizontal();
+        }
+
+        GUILayout.EndScrollView();
+    }
+
+    private static int NextWorkPriority(int priority) => priority == 4 ? 0 : priority + 1;
+
     private const float InventorySlotSize = 28f;
     private const float InventorySlotSpacing = 2f;
     private const float InventoryCardWidth = 9f * (InventorySlotSize + InventorySlotSpacing) + 14f;
@@ -1006,15 +1258,16 @@ public partial class Mode_Commander : IGameMode
         if (height > available.height) width += InventoryScrollbarSpace;
         if (width > available.width) height += InventoryScrollbarSpace;
         if (height > available.height)
-            width = Mathf.Max(width, grid.x * InventoryCardWidth + InventoryHorizontalPadding + InventoryScrollbarSpace);
-        return new Rect(available.x, available.y, Mathf.Min(width, available.width), Mathf.Min(height, available.height));
+            width = Mathf.Max(width,
+                grid.x * InventoryCardWidth + InventoryHorizontalPadding + InventoryScrollbarSpace);
+        return new Rect(available.x, available.y, Mathf.Min(width, available.width),
+            Mathf.Min(height, available.height));
     }
+
     private void DrawPawnInventory(Rect panel)
     {
         float width = panel.width;
-        GUI.color = new Color(0.06f, 0.08f, 0.1f, 0.94f);
-        GUI.DrawTexture(panel, Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        GUI.Box(panel, "");
         string selected = selectedBlock != null ? selectedBlock.blockName : "None";
         GUI.Label(new Rect(panel.x + 10, panel.y + 4, width - 80, 22),
             $"PAWN INVENTORIES ({roster.Count})  |  Build block: {selected}");
@@ -1056,7 +1309,8 @@ public partial class Mode_Commander : IGameMode
                 Rect rect = new Rect(card.x + 8f + slotIndex % 9 * pitch,
                     card.y + 22f + slotIndex / 9 * pitch + (hotbar ? 5f : 0f), InventorySlotSize, InventorySlotSize);
                 Mode_Survival.DrawInventorySlot(rect, block, slot?.count ?? 0, slot?.durability ?? 0,
-                    (block != null && block == selectedBlock) || (pawn == inventoryDragPawn && slotIndex == inventoryDragSlot));
+                    (block != null && block == selectedBlock) ||
+                    (pawn == inventoryDragPawn && slotIndex == inventoryDragSlot));
                 if (!pointerInView || !rect.Contains(input.mousePosition)) continue;
                 hoveredPawn = pawn;
                 hoveredSlot = slotIndex;
@@ -1075,9 +1329,11 @@ public partial class Mode_Commander : IGameMode
             Mode_Survival.DrawInventorySlot(ghost, inventoryDragStack.block, inventoryDragStack.count,
                 inventoryDragStack.durability, false);
         }
+
         bool scrollable = content.width > view.width || content.height > view.height;
         GUI.Label(new Rect(panel.x + 10, view.yMax + 3f, width - 20, 22),
-            hoveredItem ?? (scrollable ? "Scroll for more inventories. Drag stacks or click a block to build."
+            hoveredItem ?? (scrollable
+                ? "Scroll for more inventories. Drag stacks or click a block to build."
                 : "Drag stacks to move or trade them. Click a block to build."));
     }
 
@@ -1090,9 +1346,15 @@ public partial class Mode_Commander : IGameMode
 
     private void HandleInventoryDrag(Event input, Vector2 pointer, Pawn targetPawn, int targetIndex)
     {
-        if (!GUI.enabled) { ClearInventoryDrag(); return; }
+        if (!GUI.enabled)
+        {
+            ClearInventoryDrag();
+            return;
+        }
+
         InventorySlot target = JobDriver_Trade.SlotAt(targetPawn, targetIndex);
-        if (input.type == EventType.MouseDown && input.button == 0 && CanWork(targetPawn) && target != null && !target.IsEmpty)
+        if (input.type == EventType.MouseDown && input.button == 0 && CanWork(targetPawn) && target != null &&
+            !target.IsEmpty)
         {
             inventoryDragPawn = targetPawn;
             inventoryDragSlot = targetIndex;
@@ -1102,6 +1364,7 @@ public partial class Mode_Commander : IGameMode
             input.Use();
             return;
         }
+
         if (inventoryDragPawn == null || inventoryDragStack == null || input.button != 0) return;
         if (input.type == EventType.MouseDrag)
         {
@@ -1109,6 +1372,7 @@ public partial class Mode_Commander : IGameMode
             input.Use();
             return;
         }
+
         if (input.rawType != EventType.MouseUp) return;
 
         if (CanWork(inventoryDragPawn) && CanWork(targetPawn) && target != null)
@@ -1118,7 +1382,7 @@ public partial class Mode_Commander : IGameMode
                 ShowOrderMessage("The source stack changed before the drop.");
             else if (ReferenceEquals(source, target))
             {
-                if (!inventoryDragging && source.block.maxToolUses <= 0) selectedBlock = source.block;
+                if (!inventoryDragging && source.block.CanPlace) selectedBlock = source.block;
             }
             else if (inventoryDragging && targetPawn == inventoryDragPawn)
             {
@@ -1140,10 +1404,12 @@ public partial class Mode_Commander : IGameMode
                         TradeRecipient = targetPawn, TradeSourceSlot = inventoryDragSlot,
                         TradeTargetSlot = targetIndex, TradeStack = inventoryDragStack
                     });
-                    ShowOrderMessage($"{PawnLabel(inventoryDragPawn)} will bring the stack to {PawnLabel(targetPawn)}.");
+                    ShowOrderMessage(
+                        $"{PawnLabel(inventoryDragPawn)} will bring the stack to {PawnLabel(targetPawn)}.");
                 }
             }
         }
+
         ClearInventoryDrag();
         if (input.type != EventType.Used) input.Use();
     }
@@ -1170,17 +1436,36 @@ public partial class Mode_Commander : IGameMode
     private void DrawCommandBar()
     {
         Rect panel = CommandBarRect;
+        if (ShowZoneToolbar) DrawZoneToolbar(ZoneToolbarRect);
         GUI.BeginGroup(panel);
         DrawCommandBarContent(panel.width, panel.height);
         GUI.EndGroup();
     }
 
+    private void DrawZoneToolbar(Rect panel)
+    {
+        GUI.Box(panel, "");
+        GUILayout.BeginArea(panel);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Home", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Home);
+        if (GUILayout.Button("Allowed", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Allowed);
+        if (GUILayout.Button("Avoid", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Avoid);
+        if (GUILayout.Button("Forbidden", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Forbidden);
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Hunting", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Hunting);
+        if (GUILayout.Button("Chop trees", GUILayout.Height(28f))) BeginZone(PawnZoneKind.ChopTrees);
+        if (GUILayout.Button("Grow", GUILayout.Height(28f))) BeginZone(PawnZoneKind.Grow);
+        if (GUILayout.Button("[M] Mine", GUILayout.Height(28f))) BeginAreaOrder(JobDef.Mine);
+        if (GUILayout.Button("[B] Place", GUILayout.Height(28f))) BeginAreaOrder(JobDef.Place);
+        GUILayout.EndHorizontal();
+        GUILayout.EndArea();
+    }
+
     private void DrawCommandBarContent(float width, float height)
     {
         Rect panel = new Rect(0f, 0f, width, height);
-        GUI.color = new Color(0.06f, 0.08f, 0.1f, 0.94f);
-        GUI.DrawTexture(panel, Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        GUI.Box(panel, "");
 
         GUIStyle heading = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 14 };
         GUI.Label(new Rect(10, 5, width - 20, 22),
@@ -1193,15 +1478,11 @@ public partial class Mode_Commander : IGameMode
         bool canOrder = selectedPawns.Count > 0;
         bool previousEnabled = GUI.enabled;
 
-        Rect mineRect = new Rect(10f, 28f, buttonWidth, 32f);
-        Rect placeRect = new Rect(10f + columnPitch, 28f, buttonWidth, 32f);
-        Rect moveRect = new Rect(10f + 2f * columnPitch, 28f, buttonWidth, 32f);
-        Rect possessRect = new Rect(10f + 3f * columnPitch, 28f, buttonWidth, 32f);
+        Rect moveRect = new Rect(10f, 28f, buttonWidth, 32f);
+        Rect possessRect = new Rect(10f + columnPitch, 28f, buttonWidth, 32f);
 
         if (menuOpen || currentState == CommanderState.Normal)
         {
-            if (GUI.Button(mineRect, "[M] Mine area")) BeginAreaOrder(JobDef.Mine);
-            if (GUI.Button(placeRect, "[B] Place area")) BeginAreaOrder(JobDef.Place);
             GUI.enabled = previousEnabled && canOrder;
             if (GUI.Button(moveRect, "[V] Move")) BeginMoveOrder();
             GUI.enabled = previousEnabled && selectedPawns.Count == 1;
@@ -1214,14 +1495,6 @@ public partial class Mode_Commander : IGameMode
         else
         {
             Color availableColor = canOrder ? Color.white : new Color(1f, 1f, 1f, 0.45f);
-            GUI.color = currentState == CommanderState.Targeting && pendingJobDef == JobDef.Mine
-                ? new Color(1f, 0.55f, 0.45f)
-                : Color.white;
-            GUI.Box(mineRect, "[M] Mine area");
-            GUI.color = currentState == CommanderState.Targeting && pendingJobDef == JobDef.Place
-                ? new Color(1f, 0.85f, 0.4f)
-                : Color.white;
-            GUI.Box(placeRect, "[B] Place area");
             GUI.color = availableColor;
             GUI.Box(moveRect, "[V] Move");
             GUI.color = selectedPawns.Count == 1 ? Color.white : new Color(1f, 1f, 1f, 0.45f);
@@ -1231,14 +1504,19 @@ public partial class Mode_Commander : IGameMode
 
         GUI.enabled = previousEnabled;
 
+        float tabWidth = (width - 20f - gap * (managementTabs.Length - 1)) / managementTabs.Length;
         for (int i = 0; i < managementTabs.Length; i++)
         {
             var tab = (ManagementTab)i;
-            var rect = new Rect(10f + i * columnPitch, 65f, buttonWidth, 24f);
+            var rect = new Rect(10f + i * (tabWidth + gap), 65f, tabWidth, 24f);
             GUI.enabled = previousEnabled && (menuOpen || currentState == CommanderState.Normal);
+            Color previousBackground = GUI.backgroundColor;
+            if (menuOpen && managementTab == tab) GUI.backgroundColor = new Color(0.86f, 1f, 0.72f);
             if (GUI.Button(rect, menuOpen && managementTab == tab ? "> " + managementTabs[i] : managementTabs[i]))
                 requestedManagementTab = tab;
+            GUI.backgroundColor = previousBackground;
         }
+
         GUI.enabled = previousEnabled;
 
         DrawSimulationSpeedSelector(new Rect(10f, 93f, width - 20f, 24f));
@@ -1307,7 +1585,8 @@ public partial class Mode_Commander : IGameMode
         Debug.DrawLine(new Vector3(min.x, min.y, max.z), new Vector3(min.x, max.y, max.z), color);
     }
 
-    private void DrawTargetPreviewGUI(Vector3Int start, Vector3Int end, Color color, float width = 2f, int highlightedFace = -1)
+    private void DrawTargetPreviewGUI(Vector3Int start, Vector3Int end, Color color, float width = 2f,
+        int highlightedFace = -1)
     {
         Vector3 min = Vector3Int.Min(start, end);
         Vector3 max = Vector3Int.Max(start, end) + Vector3.one;
@@ -1346,7 +1625,8 @@ public partial class Mode_Commander : IGameMode
                 a = camera.WorldToScreenPoint(Vector3.Lerp(corners[ai], corners[bi], (near - a.z) / (b.z - a.z)));
             else if (b.z < near)
                 b = camera.WorldToScreenPoint(Vector3.Lerp(corners[bi], corners[ai], (near - b.z) / (a.z - b.z)));
-            bool highlightEdge = highlightedFace >= 0 && corners[ai][faceAxis] == faceEdge && corners[bi][faceAxis] == faceEdge;
+            bool highlightEdge = highlightedFace >= 0 && corners[ai][faceAxis] == faceEdge &&
+                                 corners[bi][faceAxis] == faceEdge;
             GUI.color = highlightEdge ? Color.yellow : edgeColor;
             DrawScreenLine(new Vector2(a.x, Screen.height - a.y), new Vector2(b.x, Screen.height - b.y),
                 highlightEdge ? width + 1f : width);

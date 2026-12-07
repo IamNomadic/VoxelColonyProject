@@ -122,8 +122,16 @@ public class CrosshairSystem : MonoBehaviour
     // --- DRAWING LOGIC ---
     void OnGUI()
     {
+        if (WorldSession.CapturingThumbnail) return;
         DrawCrosshair();
-        if (showMenu) DrawMenu();
+        if (!showMenu) return;
+        GUISkin previousSkin = GUI.skin;
+        try
+        {
+            GUI.skin = PixelUITheme.Skin;
+            DrawMenu();
+        }
+        finally { GUI.skin = previousSkin; }
     }
 
     void DrawCrosshair()
@@ -176,8 +184,7 @@ public class CrosshairSystem : MonoBehaviour
         List<string> filteredFiles = _fileList.Where(x => x.ToLower().Contains(_saveFileName.ToLower())).ToList();
 
         // Dropdown List Area
-        GUI.skin.box.margin = new RectOffset(0, 0, 0, 0);
-        GUILayout.BeginVertical("box", GUILayout.Height(100));
+        GUILayout.BeginVertical(GUI.skin.box, GUILayout.Height(100));
         _fileScrollPos = GUILayout.BeginScrollView(_fileScrollPos);
 
         if (filteredFiles.Count == 0 && _fileList.Count > 0) GUILayout.Label("No matches found.");

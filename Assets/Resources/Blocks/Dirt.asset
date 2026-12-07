@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Dirt
   m_EditorClassIdentifier: 
   blockName: Dirt
+  tilledBlock: {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501002, type: 2}
   isWaterSource: 0
   blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
   blockColor: {r: 0.5660378, g: 0.39014912, b: 0.3337487, a: 1}

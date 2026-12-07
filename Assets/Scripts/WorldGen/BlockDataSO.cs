@@ -1,12 +1,22 @@
 using UnityEngine;
 
+public enum ItemType
+{
+    Block,
+    Food,
+    Tool
+}
+
+public enum CraftingStationType { CraftingTable, Campfire }
+
 // Define the tool types available in your game
 public enum ToolType
 {
     None,
     Pickaxe,
     Axe,
-    Shovel
+    Shovel,
+    Hoe
 }
 
 // Define the texture layout styles
@@ -22,7 +32,20 @@ public class BlockData : ScriptableObject
 {
     [Header("Identity")]
     public string blockName;
+    public ItemType itemType;
     public bool isWaterSource = false;
+    public bool inventoryOnly;
+    public bool CanPlace => !inventoryOnly && maxToolUses <= 0;
+
+    [Header("Food")]
+    [Min(0)] public int hungerRestored;
+    [Min(0f), Tooltip("Simulation seconds this food can keep a full hunger bar from draining.")]
+    public float hungerSaturationBonus;
+    [Min(0f), Tooltip("1 is normal drain. Below 1 slows it; above 1 speeds it up.")]
+    public float hungerDrainMultiplier = 1f;
+    [Min(0f), Tooltip("Simulation seconds the optional drain effect lasts.")]
+    public float hungerDrainDuration;
+    public bool IsFood => itemType == ItemType.Food;
 
     [Header("Original Settings")]
     public Material blockMaterial;
@@ -40,6 +63,7 @@ public class BlockData : ScriptableObject
     [Header("Crafting Station")]
     [Tooltip("0 = not a station; positive values are the maximum recipe tier.")]
     [Min(0)] public int craftingTier;
+    public CraftingStationType stationType;
 
     [Header("Tool Settings (If this item IS a tool)")]
     public ToolType toolType = ToolType.None;
@@ -47,6 +71,10 @@ public class BlockData : ScriptableObject
     public float toolSpeedMultiplier = 2.0f;
 
     [Header("Mining Settings (If this item IS a block)")]
+    [Tooltip("Natural blocks marked as tree parts are harvested by chop-tree zones.")]
+    public bool isTreePart;
+    [Tooltip("Natural leaves decay when they are no longer connected to tree wood.")]
+    public bool isTreeLeaf;
     [Tooltip("The tool type preferred to mine this block quickly.")]
     public ToolType preferredTool = ToolType.None;
     [Tooltip("If true, the block will ONLY drop as an item if mined with the preferred tool.")]
@@ -63,6 +91,10 @@ public class BlockData : ScriptableObject
     public bool isTransparent = false;
     [Tooltip("If true, placing this transparent block next to another of the SAME type will hide the faces between them (e.g. Glass). If false, it renders inner faces (e.g. Cactus).")]
     public bool cullSameTransparent = false;
+
+    [Header("Tile Lighting")]
+    [Range(0, 32), Tooltip("0 = no light. Positive integers are the number of block steps light reaches. Light fades by one step and cannot pass through opaque full cubes.")]
+    public int lightIntensity;
 
     [Header("Micro-Model (New)")]
     [Tooltip("If assigned, the chunk will render this 8x8x8 model instead of a simple cube.")]
@@ -97,6 +129,23 @@ public class BlockData : ScriptableObject
     public int maxGrowHeight = 0;
     [Tooltip("For Saplings. If set, growing will replace this block with this structure.")]
     public StructureDataSO growsIntoStructure;
+    [Tooltip("For crops: replace this growing block with the next stage on a successful random tick.")]
+    public BlockData growsIntoBlock;
+
+    [Header("Grass")]
+    [Tooltip("For spreading grass blocks, the dirt block they spread onto and revert to when covered.")]
+    public BlockData grassDirt;
+
+    [Header("Farming")]
+    [Tooltip("Dirt/grass can be tilled into this block by hand or with a hoe.")]
+    public BlockData tilledBlock;
+    [Tooltip("Seeds awarded when this soil is tilled (grass only by default).")]
+    public BlockData[] tillingSeeds;
+    [Tooltip("For seed items: the crop block planted above its required growsOn soil.")]
+    public BlockData seedPlant;
+    [Tooltip("For mature crops: the food/item dropped instead of the crop block when mined.")]
+    public BlockData cropHarvest;
+    public BlockData cropSeed;
 
     private void OnEnable()
     {

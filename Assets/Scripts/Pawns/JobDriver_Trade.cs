@@ -51,7 +51,7 @@ internal sealed class JobDriver_Trade : JobDriver
             return;
         }
         if (pawn.IsMoving) return;
-        elapsed += simDeltaTime;
+        if (currentPath != null || retry > 0f || recipient.IsPossessed) elapsed += simDeltaTime;
         if (elapsed >= 30f)
         {
             Fail("the pawns could not meet");
@@ -60,6 +60,7 @@ internal sealed class JobDriver_Trade : JobDriver
         if (recipient.IsPossessed) return;
         if (VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, recipient.LogicalGridPos))
         {
+            CancelPendingPath();
             if (recipient.IsMoving) return;
             Transfer(source, target, job.TradeStack.count);
             IsFinished = true;
@@ -72,15 +73,13 @@ internal sealed class JobDriver_Trade : JobDriver
         {
             if (retry > 0f) return;
             destination = goal;
-            currentPath = VoxelPathHelper.FindTradePath(pawn, goal);
+            if (!RequestPath(goal, 0, () => VoxelPathHelper.BeginTradePath(pawn, goal), out currentPath)) return;
             pathIndex = 0;
             retry = 0.5f;
         }
         if (currentPath == null || pathIndex >= currentPath.Count) return;
-        Vector3Int step = currentPath[pathIndex];
-        if (pawn.AllowsPathCell(step) && VoxelPathHelper.IsWalkable(pawn.World, step))
+        if (VoxelPathHelper.TryStartPathStep(pawn, currentPath, pathIndex))
         {
-            pawn.StartMovingTo(step);
             pathIndex++;
         }
         else InvalidatePath();

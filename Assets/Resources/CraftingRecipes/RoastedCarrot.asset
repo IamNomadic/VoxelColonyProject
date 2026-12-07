@@ -1,0 +1,15 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a9c5e06113946fc8c34f09756e2dbcb, type: 3}
+  m_Name: RoastedCarrot
+  tier: 1
+  stationType: 1
+  craftSeconds: 3
+  ingredients:
+  - item: {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501010, type: 2}
+    count: 1
+  output: {fileID: 11400000, guid: e8c10000000040008000000000000007, type: 2}
+  outputCount: 1

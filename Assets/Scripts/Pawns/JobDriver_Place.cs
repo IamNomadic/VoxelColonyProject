@@ -3,8 +3,18 @@ using UnityEngine;
 
 public class JobDriver_Place : JobDriver
 {
+    private static readonly Unity.Profiling.ProfilerMarker PlacePathMarker =
+        new Unity.Profiling.ProfilerMarker("PawnPath.PlaceRequest");
     private float placeTimer = 0f;
     private float blockedTimer = 0f;
+    private bool checkingTerrain;
+    private const float AccessTimeout = 3f;
+
+    public override void InvalidatePath()
+    {
+        base.InvalidatePath();
+        checkingTerrain = false;
+    }
 
     public override void CaptureState(ColonySave.TrackerState state)
     {
@@ -22,11 +32,12 @@ public class JobDriver_Place : JobDriver
 
     public override void Execute(float simDeltaTime)
     {
+        if (IsFinished || simDeltaTime <= 0f) return;
         if (!PawnJobTracker.IsBuildOrderReady(job)) return;
         if (pawn.IsMoving) return;
 
         BlockData blockToPlace = job.BlockToPlace;
-        if (blockToPlace != null && (blockToPlace.maxToolUses > 0 || !pawn.HasItem(blockToPlace)))
+        if (blockToPlace != null && (!blockToPlace.CanPlace || !pawn.HasItem(blockToPlace)))
         {
             Debug.LogWarning($"Pawn {pawn.name} cannot place {blockToPlace.blockName}: the item is no longer available.", pawn);
             IsFinished = true;
@@ -35,7 +46,7 @@ public class JobDriver_Place : JobDriver
 
         foreach (var slot in pawn.inventory)
         {
-            if (blockToPlace == null && !slot.IsEmpty && slot.block.maxToolUses <= 0)
+            if (blockToPlace == null && !slot.IsEmpty && slot.block.CanPlace)
             {
                 blockToPlace = slot.block;
                 break;
@@ -50,8 +61,7 @@ public class JobDriver_Place : JobDriver
 
         if (!pawn.World.IsBlockPositionLoaded(job.TargetGrid))
         {
-            Debug.LogWarning($"Pawn {pawn.name} cannot place at {job.TargetGrid}: the target is outside the loaded world.", pawn);
-            IsFinished = true;
+            Fail("the target is outside the loaded world");
             return;
         }
 
@@ -65,50 +75,38 @@ public class JobDriver_Place : JobDriver
         if (pawn.LogicalGridPos == job.TargetGrid || pawn.LogicalGridPos + Vector3Int.up == job.TargetGrid)
         {
             pawn.RequestStepAway(job.TargetGrid);
-            blockedTimer += simDeltaTime;
-            if (blockedTimer >= 2f)
-            {
-                job.FailCount++;
-                if (job.WorkOrder == null && job.FailCount < 10)
-                {
-                    if (!pawn.JobTracker.TryReassignBuildJob(job)) pawn.JobTracker.QueueJob(job);
-                }
-                else if (job.WorkOrder == null) Debug.LogWarning($"Pawn {pawn.name} cannot move away from build target {job.TargetGrid}.", pawn);
-                IsFinished = true;
-            }
+            WaitForAccess(simDeltaTime, "cannot move away from the target");
             return;
         }
 
         if (!VoxelPathHelper.IsAdjacent(pawn.LogicalGridPos, job.TargetGrid, avoidSelf: true))
         {
+            if (!WaitForAccess(simDeltaTime, "cannot reach the target")) return;
             if (currentPath == null)
             {
-                currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, 5000, stopAdjacent: true, avoidSelf: true, pawn: pawn);
+                using var marker = PlacePathMarker.Auto();
+                if (!checkingTerrain && !RequestPath(job.TargetGrid, 0,
+                        () => VoxelPathHelper.BeginPath(pawn, job.TargetGrid, stopAdjacent: true, avoidSelf: true), out currentPath)) return;
                 pathIndex = 0;
 
-                // If it returns empty/null, we walked as close as we could but are blocked by terrain
-                if (currentPath == null || currentPath.Count == 0)
+                // A partial path cannot reach this block; try other work instead of walking back and forth.
+                if (!CanReachTarget(currentPath))
                 {
-                    List<Vector3Int> terrainPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos,
-                        job.TargetGrid, 5000, stopAdjacent: true, avoidSelf: true, checkPawns: false, pawn: pawn);
-                    if (terrainPath != null && terrainPath.Count > 0)
+                    currentPath = null;
+                    checkingTerrain = true;
+                    if (!RequestPath(job.TargetGrid, 1, () => VoxelPathHelper.BeginPath(pawn, job.TargetGrid,
+                            stopAdjacent: true, avoidSelf: true, checkPawns: false), out List<Vector3Int> terrainPath)) return;
+                    checkingTerrain = false;
+                    if (CanReachTarget(terrainPath))
                     {
                         foreach (Pawn other in Pawn.ActivePawns)
                         {
-                            if (other != pawn && terrainPath.Contains(other.LogicalGridPos))
+                            if (other != null && other != pawn && other.isActiveAndEnabled &&
+                                other.World == pawn.World && terrainPath.Contains(other.LogicalGridPos))
                                 other.RequestStepAway(pawn.LogicalGridPos);
                         }
                     }
-                    blockedTimer += simDeltaTime;
-                    if (blockedTimer < 2f) return;
-                    blockedTimer = 0f;
-                    job.FailCount++;
-                    if (job.WorkOrder == null && job.FailCount < 10)
-                    {
-                        if (!pawn.JobTracker.TryReassignBuildJob(job)) pawn.JobTracker.QueueJob(job);
-                    }
-                    else if (job.WorkOrder == null) Debug.LogWarning($"Pawn {pawn.name} cannot reach build target {job.TargetGrid}.", pawn);
-                    IsFinished = true;
+                    else Fail("no accessible placement position");
                     return;
                 }
             }
@@ -116,9 +114,8 @@ public class JobDriver_Place : JobDriver
             if (pathIndex < currentPath.Count)
             {
                 Vector3Int nextStep = currentPath[pathIndex];
-                if (pawn.AllowsPathCell(nextStep) && VoxelPathHelper.IsWalkable(pawn.World, nextStep))
+                if (VoxelPathHelper.TryStartPathStep(pawn, currentPath, pathIndex))
                 {
-                    pawn.StartMovingTo(nextStep);
                     pathIndex++;
                     blockedTimer = 0f;
                 }
@@ -126,20 +123,22 @@ public class JobDriver_Place : JobDriver
                 {
                     foreach (Pawn other in Pawn.ActivePawns)
                     {
-                        if (other != pawn && other.LogicalGridPos == nextStep)
+                        if (other != null && other != pawn && other.isActiveAndEnabled &&
+                            other.World == pawn.World && other.LogicalGridPos == nextStep)
                             other.RequestStepAway(pawn.LogicalGridPos);
                     }
-                    currentPath = null;
+                    InvalidatePath();
                 }
             }
             else
             {
-                // Reached the end of the partial path but still not adjacent. Recalculate!
-                currentPath = null;
+                InvalidatePath();
             }
             return;
         }
 
+        CancelPendingPath();
+        checkingTerrain = false;
         placeTimer += simDeltaTime;
 
         if (placeTimer >= 0.2f)
@@ -157,29 +156,52 @@ public class JobDriver_Place : JobDriver
             }
             foreach (Pawn occupant in Pawn.ActivePawns)
             {
-                if (occupant.LogicalGridPos != job.TargetGrid && occupant.LogicalGridPos + Vector3Int.up != job.TargetGrid) continue;
+                if (occupant == null || !occupant.isActiveAndEnabled || occupant.World != pawn.World) continue;
+                var position = occupant.IsPossessed && pawn.World.player != null
+                    ? Vector3Int.FloorToInt(pawn.World.player.position) : occupant.LogicalGridPos;
+                if (position != job.TargetGrid && position + Vector3Int.up != job.TargetGrid) continue;
                 if (occupant != pawn) occupant.RequestStepAway(job.TargetGrid);
                 blocked = true;
             }
             if (blocked)
             {
-                blockedTimer += simDeltaTime;
-                if (blockedTimer >= 2f)
-                {
-                    job.FailCount++;
-                    if (job.WorkOrder == null && job.FailCount < 10)
-                    {
-                        if (!pawn.JobTracker.TryReassignBuildJob(job)) pawn.JobTracker.QueueJob(job);
-                    }
-                    else if (job.WorkOrder == null) Debug.LogWarning($"Pawn {pawn.name} cannot place at {job.TargetGrid}: the area remains occupied.", pawn);
-                    IsFinished = true;
-                }
+                WaitForAccess(simDeltaTime, "the area remains occupied");
                 return;
             }
 
-            pawn.ConsumeItem(blockToPlace);
-            pawn.World.ModifyBlock(job.TargetGrid, blockToPlace);
+            blockedTimer = 0f;
+            if (pawn.World.TryModifyBlock(job.TargetGrid, blockToPlace, out string error))
+                pawn.ConsumeItem(blockToPlace);
+            else
+            {
+                Fail(error);
+                return;
+            }
             IsFinished = true;
         }
+    }
+
+    private bool CanReachTarget(List<Vector3Int> path) =>
+        path != null && path.Count > 0 &&
+        VoxelPathHelper.IsAdjacent(path[path.Count - 1], job.TargetGrid, avoidSelf: true);
+
+    private bool WaitForAccess(float seconds, string reason)
+    {
+        blockedTimer += seconds;
+        if (blockedTimer < AccessTimeout) return true;
+        Fail(reason);
+        return false;
+    }
+
+    private void Fail(string reason)
+    {
+        InvalidatePath();
+        job.FailCount++;
+        Debug.LogWarning($"Pawn {pawn.name} cannot place at {job.TargetGrid}: {reason}.", pawn);
+        if (job.WorkOrder == null && job.FailCount < 10)
+        {
+            if (!pawn.JobTracker.TryReassignBuildJob(job)) pawn.JobTracker.QueueJob(job);
+        }
+        IsFinished = true;
     }
 }

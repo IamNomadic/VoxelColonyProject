@@ -12,11 +12,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 26b8308a94d7f6b4296cbf56875360c0, type: 3}
   m_Name: Desert
   m_EditorClassIdentifier: 
+  preySpecies: 3
   biomeName: 
   debugColor: {r: 0.99285436, g: 1, b: 0, a: 1}
-  targetSize: 10
+  targetSize: 7
   optimalTemperature: 0.78
-  temperatureTolerance: 0.39
+  temperatureTolerance: 0.256
   surfaceBlock: {fileID: 11400000, guid: 6e01aaccce73c1a4ca721b477919be5e, type: 2}
   subSurfaceBlock: {fileID: 11400000, guid: 6e01aaccce73c1a4ca721b477919be5e, type: 2}
   baseHeight: 10

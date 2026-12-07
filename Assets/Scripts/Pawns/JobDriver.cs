@@ -10,9 +10,41 @@ public abstract class JobDriver
     // Pathfinding Storage
     protected List<Vector3Int> currentPath;
     protected int pathIndex;
+    private VoxelPathHelper.PathSearch pendingPath;
+    private VoxelWorld pendingWorld;
+    private Vector3Int pendingStart, pendingTarget;
+    private int pendingKind;
+
+    private protected bool RequestPath(Vector3Int target, int kind, System.Func<VoxelPathHelper.PathSearch> begin,
+        out List<Vector3Int> result)
+    {
+        result = null;
+        if (pendingPath == null || pendingWorld != pawn.World || pendingStart != pawn.LogicalGridPos ||
+            pendingTarget != target || pendingKind != kind)
+        {
+            CancelPendingPath();
+            pendingWorld = pawn.World;
+            pendingStart = pawn.LogicalGridPos;
+            pendingTarget = target;
+            pendingKind = kind;
+            pendingPath = begin();
+        }
+        if (!pendingPath.Step()) return false;
+        result = pendingPath.Result;
+        CancelPendingPath();
+        return true;
+    }
+
+    protected void CancelPendingPath()
+    {
+        pendingPath?.Dispose();
+        pendingPath = null;
+        pendingWorld = null;
+    }
 
     public virtual void Bind(Pawn pawn, Job job)
     {
+        CancelPendingPath();
         this.pawn = pawn;
         this.job = job;
         this.IsFinished = false;
@@ -21,8 +53,9 @@ public abstract class JobDriver
         this.pathIndex = 0;
     }
 
-    public void InvalidatePath()
+    public virtual void InvalidatePath()
     {
+        CancelPendingPath();
         currentPath = null;
         pathIndex = 0;
     }
@@ -40,50 +73,65 @@ internal sealed class JobDriver_Craft : JobDriver
     private float retry;
     private bool working;
     public bool AtStation => !pawn.IsMoving &&
-        VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, job.TargetGrid);
-    public bool HasStation => working && AtStation;
+        (job.Recipe != null && job.Recipe.tier == 0 ||
+         VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, job.TargetGrid));
+    public bool HasStation => job.Recipe != null && job.Recipe.tier > 0 && working && AtStation;
     public string Status { get; private set; } = "Travelling to station";
 
     public override void Execute(float simDeltaTime)
     {
-        if (!pawn.World.IsBlockPositionLoaded(job.TargetGrid))
+        if (IsFinished || simDeltaTime <= 0f) return;
+        if (job.Bill != null && pawn.World.IsBlockPositionLoaded(job.TargetGrid) &&
+            !pawn.World.Crafting.CanWork(job.Bill, pawn))
         {
-            Status = "Waiting for station terrain";
+            IsFinished = true;
             return;
         }
-        if (job.Recipe == null || !job.Recipe.IsValid(out _) || job.CraftStation == null ||
+        if (job.Recipe == null || !job.Recipe.IsValid(out _))
+        {
+            Debug.LogWarning($"{pawn.DisplayName}: crafting stopped because the recipe is invalid.", pawn);
+            IsFinished = true;
+            return;
+        }
+        bool handCrafting = job.Recipe.tier == 0;
+        Vector3Int craftingPosition = handCrafting ? pawn.LogicalGridPos : job.TargetGrid;
+        if (!pawn.World.IsBlockPositionLoaded(craftingPosition))
+        {
+            Status = "Waiting for crafting terrain";
+            return;
+        }
+        if (!handCrafting && (job.CraftStation == null ||
             pawn.World.GetBlock(job.TargetGrid) != job.CraftStation ||
-            job.CraftStation.craftingTier < job.Recipe.tier)
+            !job.Recipe.CanCraftAt(job.CraftStation)))
         {
             Debug.LogWarning($"{pawn.DisplayName}: crafting stopped because the station or recipe is invalid.", pawn);
             IsFinished = true;
             return;
         }
         if (pawn.IsMoving) return;
-        if (!VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, job.TargetGrid))
+        if (!handCrafting && !VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, job.TargetGrid))
         {
             working = false;
             Status = "Travelling to station";
             if (currentPath == null || pathIndex >= currentPath.Count)
             {
-                blockedTime += simDeltaTime;
+                if (retry > 0f) blockedTime += simDeltaTime;
                 if (blockedTime >= 8f)
                 {
                     Debug.LogWarning($"{pawn.DisplayName}: cannot reach the crafting station.", pawn);
+                    job.FailCount++;
                     IsFinished = true;
                     return;
                 }
                 retry -= simDeltaTime;
                 if (retry > 0f) return;
-                currentPath = VoxelPathHelper.FindTradePath(pawn, job.TargetGrid);
+                if (!RequestPath(job.TargetGrid, 0, () => VoxelPathHelper.BeginTradePath(pawn, job.TargetGrid), out currentPath)) return;
                 pathIndex = 0;
                 retry = 1f;
             }
             if (currentPath == null || pathIndex >= currentPath.Count) return;
-            Vector3Int next = currentPath[pathIndex];
-            if (pawn.AllowsPathCell(next) && VoxelPathHelper.IsWalkable(pawn.World, next))
+            if (VoxelPathHelper.TryStartPathStep(pawn, currentPath, pathIndex))
             {
-                pawn.StartMovingTo(next);
                 pathIndex++;
                 blockedTime = 0f;
             }
@@ -91,12 +139,13 @@ internal sealed class JobDriver_Craft : JobDriver
             return;
         }
 
-        if (!TryTakeIngredients(job.Recipe, pawn.World, job.TargetGrid, false))
+        CancelPendingPath();
+        if (!TryTakeIngredients(job.Recipe, pawn.World, craftingPosition, false))
         {
             FailMissingIngredients();
             return;
         }
-        if (!working && PawnJobTracker.IsCraftStationOccupied(pawn.JobTracker, job.TargetGrid))
+        if (!handCrafting && !working && PawnJobTracker.IsCraftStationOccupied(pawn.JobTracker, job.TargetGrid))
         {
             Status = "Waiting for another crafter";
             return;
@@ -106,7 +155,7 @@ internal sealed class JobDriver_Craft : JobDriver
         progress += simDeltaTime;
         Status = $"Crafting {job.Recipe.name}: {Mathf.Min(100, Mathf.FloorToInt(progress / job.Recipe.craftSeconds * 100f))}%";
         if (progress < job.Recipe.craftSeconds) return;
-        if (!TryTakeIngredients(job.Recipe, pawn.World, job.TargetGrid, true))
+        if (!TryTakeIngredients(job.Recipe, pawn.World, craftingPosition, true))
         {
             FailMissingIngredients();
             return;
@@ -119,16 +168,19 @@ internal sealed class JobDriver_Craft : JobDriver
             drop.Initialize(job.Recipe.output, pawn.transform.position + Vector3.up * 0.5f, pawn.World, count);
             remaining -= count;
         }
+        if (job.Bill != null) pawn.World.Crafting.Complete(job.Bill);
         IsFinished = true;
     }
 
     private void FailMissingIngredients()
     {
         Debug.LogWarning($"{pawn.DisplayName}: crafting {job.Recipe.name} stopped because nearby ingredients are missing.", pawn);
+        job.FailCount++;
         IsFinished = true;
     }
 
-    internal static bool TryTakeIngredients(CraftingRecipe recipe, VoxelWorld world, Vector3Int station, bool consume)
+    internal static bool TryTakeIngredients(CraftingRecipe recipe, VoxelWorld world, Vector3Int station, bool consume,
+        Pawn arrivingWorker = null)
     {
         if (recipe == null || world == null || !recipe.IsValid(out _)) return false;
         var needed = recipe.RequiredItems();
@@ -143,7 +195,8 @@ internal sealed class JobDriver_Craft : JobDriver
                 if (world.player == null) continue;
                 pos = Vector3Int.FloorToInt(world.player.position);
             }
-            if (!world.IsBlockPositionLoaded(pos) || (pos - station).sqrMagnitude > 25) continue;
+            if (!world.IsBlockPositionLoaded(pos) ||
+                ((pos - station).sqrMagnitude > 25 && (consume || candidate != arrivingWorker))) continue;
             donors.Add(candidate);
             foreach (var slot in candidate.inventory)
                 if (slot != null && !slot.IsEmpty && needed.TryGetValue(slot.block, out int count))
@@ -184,10 +237,19 @@ internal sealed class JobDriver_Craft : JobDriver
 
 internal sealed class JobDriver_Hunt : JobDriver
 {
+    private const float RepathInterval = 0.25f;
     private float retry;
     private float attackTime;
     private float unreachableTime;
     private Vector3Int destination;
+    private Vector3Int fallbackGoal, fallbackTarget;
+    private bool huntingFallback;
+
+    public override void InvalidatePath()
+    {
+        base.InvalidatePath();
+        huntingFallback = false;
+    }
 
     public override void Execute(float simDeltaTime)
     {
@@ -204,54 +266,85 @@ internal sealed class JobDriver_Hunt : JobDriver
             return;
         }
 
-        if (pawn.IsMoving) return;
-        if (!prey.IsMoving && VoxelPathHelper.CanReachForTrade(pawn.LogicalGridPos, prey.LogicalGridPos))
+        retry -= simDeltaTime;
+        Vector3Int preyCell = Vector3Int.FloorToInt(prey.transform.position);
+        Vector3Int hunterCell = Vector3Int.FloorToInt(pawn.transform.position);
+        if (VoxelPathHelper.CanReachForTrade(hunterCell, preyCell))
         {
+            CancelPendingPath();
+            huntingFallback = false;
             unreachableTime = 0f;
             attackTime += simDeltaTime;
             if (attackTime >= 1f)
             {
-                prey.KillPrey();
-                IsFinished = true;
+                attackTime = 0f;
+                prey.PunchPreyForHunt(pawn);
+                IsFinished = prey.stats == null || prey.stats.dead;
             }
 
             return;
         }
 
-        attackTime = 0f;
-        if (currentPath == null || pathIndex >= currentPath.Count)
+        if (pawn.IsMoving) return;
+
+        Vector3Int goal = prey.LogicalGridPos;
+        if (huntingFallback && (fallbackTarget != goal || fallbackGoal != preyCell))
         {
-            unreachableTime += simDeltaTime;
-            if (unreachableTime >= 8f)
+            huntingFallback = false;
+            CancelPendingPath();
+            retry = 0f;
+        }
+        bool hasRoute = currentPath != null && pathIndex < currentPath.Count;
+        if (!huntingFallback && retry <= 0f && (!hasRoute || destination != goal))
+        {
+            if (!RequestPath(goal, 0, () => VoxelPathHelper.BeginTradePath(pawn, goal), out var route)) return;
+            if ((route == null || route.Count == 0) && preyCell != goal)
             {
-                pawn.JobTracker.DeferHunt(prey);
-                Debug.LogWarning(
-                    $"{pawn.DisplayName} cannot currently reach {prey.DisplayName}; the hunt will be retried.", pawn);
-                IsFinished = true;
-                return;
+                fallbackGoal = preyCell;
+                fallbackTarget = goal;
+                huntingFallback = true;
+            }
+            if (route != null && route.Count > 0)
+            {
+                destination = goal;
+                currentPath = route;
+                pathIndex = 0;
+            }
+            retry = RepathInterval;
+        }
+
+        if (huntingFallback)
+        {
+            if (!RequestPath(fallbackGoal, 1, () => VoxelPathHelper.BeginTradePath(pawn, fallbackGoal), out var fallback)) return;
+            huntingFallback = false;
+            if (fallback != null && fallback.Count > 0)
+            {
+                destination = goal;
+                currentPath = fallback;
+                pathIndex = 0;
             }
         }
 
-        retry -= simDeltaTime;
-        Vector3Int goal = prey.LogicalGridPos;
-        if (currentPath == null || destination != goal || pathIndex >= currentPath.Count)
+        // Keep advancing on the last usable route while waiting to refresh a moving target.
+        if (currentPath != null && pathIndex < currentPath.Count)
         {
-            if (retry > 0f) return;
-            destination = goal;
-            currentPath = VoxelPathHelper.FindTradePath(pawn, goal);
-            pathIndex = 0;
-            retry = 1f;
+            if (VoxelPathHelper.TryStartPathStep(pawn, currentPath, pathIndex))
+            {
+                pathIndex++;
+                unreachableTime = 0f;
+                return;
+            }
+            InvalidatePath();
         }
 
-        if (currentPath == null || pathIndex >= currentPath.Count) return;
-        Vector3Int next = currentPath[pathIndex];
-        if (pawn.AllowsPathCell(next) && VoxelPathHelper.IsWalkable(pawn.World, next))
+        unreachableTime += simDeltaTime;
+        if (unreachableTime >= 8f)
         {
-            pawn.StartMovingTo(next);
-            pathIndex++;
-            unreachableTime = 0f;
+            pawn.JobTracker.DeferHunt(prey);
+            Debug.LogWarning(
+                $"{pawn.DisplayName} cannot currently reach {prey.DisplayName}; the hunt will be retried.", pawn);
+            IsFinished = true;
         }
-        else InvalidatePath();
     }
 
     public override void CaptureState(ColonySave.TrackerState state)

@@ -2,19 +2,24 @@ using System.Collections.Generic;
 using UnityEngine;
 
 public enum PreySex { None, Male, Female }
+public enum PreySpecies { None, WhiteTailedDeer, BighornSheep, Jackrabbit }
 
 public class Pawn : MonoBehaviour
 {
+    internal const int PunchDamage = 10;
     private static readonly HashSet<Pawn> activePawns = new HashSet<Pawn>();
 
     private const MiningPickupMode DefaultMiningPickup = MiningPickupMode.AfterEachBlock;
     private const bool DefaultReturnHomeWhenIdle = true;
+    private const int DefaultAutoEatHungerPercent = 70;
 
     [Header("Configuration")]
     public PawnDataSO data;
     public MiningPickupMode miningPickup = DefaultMiningPickup;
     public bool collectVisibleDropsWhenIdle;
     public bool returnHomeWhenIdle = DefaultReturnHomeWhenIdle;
+    public bool buildPaths = true;
+    [Range(0, 100)] public int autoEatHungerPercent = DefaultAutoEatHungerPercent;
     [SerializeField] private List<PawnZone> zones = new List<PawnZone>();
 
     public IReadOnlyList<PawnZone> Zones => zones;
@@ -101,6 +106,22 @@ public class Pawn : MonoBehaviour
     public bool IsMoving { get; private set; }
     public bool IsPossessed { get; private set; }
     public PreySex WildlifeSex { get; private set; }
+    public PreySpecies WildlifeSpecies { get; private set; }
+    internal float BreedingCooldownSeconds { get; set; }
+    internal bool IsReadyToBreed => !IsControllable && WildlifeSpecies != PreySpecies.None &&
+        isActiveAndEnabled && !IsMoving && !waitingForSpawnGround && World != null &&
+        !World.IsPlayerSpawnPending && BreedingCooldownSeconds <= 0f &&
+        stats != null && !stats.dead && stats.MaxHealth > 0 && stats.MaxHunger > 0 &&
+        (long)stats.CurrentHealth * 100 >= (long)stats.MaxHealth * 80 &&
+        (long)stats.CurrentHunger * 100 >= (long)stats.MaxHunger * 80 &&
+        IsBreedingGroundReady();
+
+    internal bool IsBreedingGroundReady() => World != null &&
+        World.IsBlockPositionLoaded(LogicalGridPos + Vector3Int.down) &&
+        World.IsBlockPositionLoaded(LogicalGridPos) &&
+        World.IsBlockPositionLoaded(LogicalGridPos + Vector3Int.up) &&
+        VoxelPathHelper.IsWalkable(World, LogicalGridPos, checkPawns: false);
+    internal BlockData WildlifeMeat => BlockManager.Instance?.FindByKey($"{WildlifeSpecies}Meat");
     public bool IsControllable => WildlifeSex == PreySex.None;
     public Pawn ManualHunter { get; private set; }
     public bool IsMarkedForHunting => !IsControllable && isActiveAndEnabled &&
@@ -126,12 +147,11 @@ public class Pawn : MonoBehaviour
         return false;
     }
 
-    internal void KillPrey()
+    internal void PunchPreyForHunt(Pawn hunter)
     {
-        if (IsControllable) return;
-        ManualHunter = null;
-        if (stats != null) stats.dead = true;
-        else Destroy(gameObject);
+        if (IsControllable || stats == null || stats.dead) return;
+        stats.TakeDamage(PunchDamage);
+        if (stats.dead) Die(hunter);
     }
 
     // Visual Interpolation
@@ -145,6 +165,11 @@ public class Pawn : MonoBehaviour
     private bool hasYieldRequest;
     private Vector3Int yieldTarget;
     private bool waitingForSpawnGround;
+    private bool deathHandled;
+    private GameObject miningToolModel;
+    private BlockData displayedMiningTool;
+    private Mesh miningToolMesh;
+    private Material miningToolMaterial;
 
     public static IEnumerable<Pawn> ActivePawns => activePawns;
 
@@ -163,6 +188,7 @@ public class Pawn : MonoBehaviour
     void OnDestroy()
     {
         if (JobTracker != null) JobTracker.Dispose();
+        ClearMiningToolVisual();
     }
 
     void Awake()
@@ -170,25 +196,40 @@ public class Pawn : MonoBehaviour
         for (int i = 0; i < inventory.Length; i++) inventory[i] = new InventorySlot();
         stats = GetComponent<PlayerStats>();
         if (stats == null) stats = gameObject.AddComponent<PlayerStats>();
-        if (!IsControllable) stats.enabled = false;
+        if (!IsControllable) stats.UseSimpleHunger();
     }
 
-    internal void ConfigurePrey(PreySex sex)
+    internal void ConfigurePrey(PreySex sex, PreySpecies species)
     {
         if (sex == PreySex.None) return;
         WildlifeSex = sex;
+        WildlifeSpecies = species;
+        string speciesName = species switch
+        {
+            PreySpecies.BighornSheep => "bighorn sheep",
+            PreySpecies.Jackrabbit => "jackrabbit",
+            _ => "white-tailed deer"
+        };
+        name = $"{sex} {speciesName}";
+        displayName = name;
+        uiColor = new Color(0.65f, 0.45f, 0.25f);
         zones.Clear();
         returnHomeWhenIdle = false;
         collectVisibleDropsWhenIdle = false;
         miningPickup = MiningPickupMode.Off;
         inventory = System.Array.Empty<InventorySlot>();
-        if (stats != null) stats.enabled = false;
+        if (stats != null) stats.UseSimpleHunger();
     }
 
     void Start()
     {
         if (JobTracker != null) return;
-        InitializeRuntime(FindObjectOfType<VoxelWorld>());
+        InitializeSpawn(FindFirstObjectByType<VoxelWorld>());
+    }
+
+    internal void InitializeSpawn(VoxelWorld world)
+    {
+        InitializeRuntime(world);
 
         int spawnX = Mathf.FloorToInt(transform.position.x);
         int spawnZ = Mathf.FloorToInt(transform.position.z);
@@ -200,15 +241,16 @@ public class Pawn : MonoBehaviour
 
     private void InitializeRuntime(VoxelWorld world)
     {
+        EnsureUiIdentity();
         World = world;
         JobTracker = new PawnJobTracker(this);
         allRenderers = GetComponentsInChildren<Renderer>();
         pawnCollider = GetComponent<Collider>();
     }
 
-    internal void InitializeWildPrey(VoxelWorld world, Vector3Int cell, PreySex sex)
+    internal void InitializeWildPrey(VoxelWorld world, Vector3Int cell, PreySex sex, PreySpecies species)
     {
-        ConfigurePrey(sex);
+        ConfigurePrey(sex, species);
         InitializeRuntime(world);
         LogicalGridPos = cell;
         UpdateColor();
@@ -224,6 +266,17 @@ public class Pawn : MonoBehaviour
         get { EnsureUiIdentity(); return displayName; }
     }
 
+    public string FirstName
+    {
+        get
+        {
+            string fullName = DisplayName;
+            int end = 0;
+            while (end < fullName.Length && !char.IsWhiteSpace(fullName[end])) end++;
+            return fullName.Substring(0, end);
+        }
+    }
+
     public Color UiColor
     {
         get { EnsureUiIdentity(); return uiColor; }
@@ -232,12 +285,6 @@ public class Pawn : MonoBehaviour
     private void EnsureUiIdentity()
     {
         if (!string.IsNullOrEmpty(displayName)) return;
-        if (!IsControllable)
-        {
-            displayName = $"{WildlifeSex} prey";
-            uiColor = new Color(0.65f, 0.45f, 0.25f);
-            return;
-        }
         namePool ??= LoadNamePool();
         displayName = namePool.Length > 0
             ? $"{namePool[IdentityRandom.Next(namePool.Length)]} {namePool[IdentityRandom.Next(namePool.Length)]}"
@@ -247,6 +294,7 @@ public class Pawn : MonoBehaviour
 
     private static string[] LoadNamePool()
     {
+        using var marker = new Unity.Profiling.ProfilerMarker("Pawn.LoadNamePool").Auto();
         var names = new List<string>();
         var seen = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
         AddNames("PawnGivenNames", names, seen);
@@ -267,10 +315,38 @@ public class Pawn : MonoBehaviour
                 string entry = line.Trim();
                 if (entry.Length == 0 || entry[0] == '#') continue;
                 hasEntries = true;
-                if (seen.Add(entry)) names.Add(entry);
+                if (seen.Add(entry)) names.Add(FormatPawnName(entry));
             }
         }
         if (!hasEntries) Debug.LogError($"Pawn name list is missing or empty: {resourceName}.txt");
+    }
+
+    private static string FormatPawnName(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return value;
+        var result = new System.Text.StringBuilder(value.Length);
+        string trimmed = value.Trim();
+        int start = 0;
+        while (start < trimmed.Length)
+        {
+            if (char.IsWhiteSpace(trimmed[start]))
+            {
+                result.Append(trimmed[start++]);
+                continue;
+            }
+            int end = start;
+            bool hasLowercase = false;
+            while (end < trimmed.Length && !char.IsWhiteSpace(trimmed[end]))
+            {
+                hasLowercase |= char.IsLower(trimmed[end]);
+                end++;
+            }
+            result.Append(char.ToUpperInvariant(trimmed[start]));
+            for (int i = start + 1; i < end; i++)
+                result.Append(hasLowercase ? trimmed[i] : char.ToLowerInvariant(trimmed[i]));
+            start = end;
+        }
+        return result.ToString();
     }
 
     public ColonySave.PawnState CaptureState(Dictionary<PawnZone, int> zoneIds, Dictionary<ColonyWorkOrder, int> orderIds)
@@ -279,7 +355,8 @@ public class Pawn : MonoBehaviour
         {
             id = GetInstanceID(), name = name,
             displayName = DisplayName, uiColor = UiColor,
-            preySex = WildlifeSex, waitingForSpawnGround = waitingForSpawnGround,
+            preySex = WildlifeSex, preySpecies = WildlifeSpecies, waitingForSpawnGround = waitingForSpawnGround,
+            breedingCooldownSeconds = BreedingCooldownSeconds,
             manualHunter = ManualHunter != null && ManualHunter.isActiveAndEnabled &&
                 (ManualHunter.stats == null || !ManualHunter.stats.dead) ? ManualHunter.GetInstanceID() : 0,
             position = transform.position, rotation = transform.rotation, grid = LogicalGridPos,
@@ -287,6 +364,8 @@ public class Pawn : MonoBehaviour
             yieldRequested = hasYieldRequest, yieldTarget = yieldTarget,
             hasCurrentIdleAndPickupDefaults = true, returnHome = returnHomeWhenIdle,
             collectVisible = collectVisibleDropsWhenIdle, miningPickup = miningPickup,
+            hasPathBuildingSetting = true, buildPaths = buildPaths,
+            hasAutoEatSetting = true, autoEatHungerPercent = Mathf.Clamp(autoEatHungerPercent, 0, 100),
             inventory = ColonySave.CaptureInventory(inventory), vitals = stats?.CaptureState(),
             jobs = JobTracker.CaptureState(orderIds)
         };
@@ -297,7 +376,7 @@ public class Pawn : MonoBehaviour
     public void RestoreState(ColonySave.PawnState state, VoxelWorld world)
     {
         name = state.name;
-        displayName = state.displayName;
+        displayName = state.preySex == PreySex.None ? FormatPawnName(state.displayName) : state.displayName;
         uiColor = state.uiColor;
         InitializeRuntime(world);
         LogicalGridPos = state.grid;
@@ -310,8 +389,14 @@ public class Pawn : MonoBehaviour
         returnHomeWhenIdle = state.hasCurrentIdleAndPickupDefaults ? state.returnHome : DefaultReturnHomeWhenIdle;
         collectVisibleDropsWhenIdle = state.collectVisible;
         miningPickup = state.hasCurrentIdleAndPickupDefaults ? state.miningPickup : DefaultMiningPickup;
+        buildPaths = !state.hasPathBuildingSetting || state.buildPaths;
+        autoEatHungerPercent = state.hasAutoEatSetting
+            ? Mathf.Clamp(state.autoEatHungerPercent, 0, 100) : DefaultAutoEatHungerPercent;
         waitingForSpawnGround = state.waitingForSpawnGround;
-        ConfigurePrey(state.preySex);
+        BreedingCooldownSeconds = state.breedingCooldownSeconds;
+        // Older saves only supported forest wildlife and did not record species.
+        ConfigurePrey(state.preySex, state.preySpecies == PreySpecies.None
+            ? PreySpecies.WhiteTailedDeer : state.preySpecies);
         ColonySave.RestoreInventory(state.inventory, inventory);
         stats?.RestoreState(state.vitals);
         UpdateColor();
@@ -325,6 +410,7 @@ public class Pawn : MonoBehaviour
             waitingForSpawnGround = !SnapToGround();
             return;
         }
+
         if (stats != null && stats.dead)
         {
             Die();
@@ -335,6 +421,16 @@ public class Pawn : MonoBehaviour
         if (SimulationClock.Instance == null) return;
 
         float simDelta = SimulationClock.Instance.SimulationDeltaTime;
+        if (simDelta > 0f) TryAutoEat();
+        if (!IsControllable && stats != null)
+        {
+            stats.TickVitals(simDelta);
+            if (stats.dead)
+            {
+                Die();
+                return;
+            }
+        }
 
         // --- NEW: PAWN GRAVITY LOGIC ---
         // If the pawn isn't moving and the block directly below it is empty, make it fall!
@@ -357,7 +453,8 @@ public class Pawn : MonoBehaviour
 
         if (IsMoving)
         {
-            moveProgress += moveSpeed * simDelta;
+            float speed = JobTracker.IsHunting ? moveSpeed * 1.5f : moveSpeed;
+            moveProgress += speed * simDelta;
             if (moveProgress >= 1f)
             {
                 moveProgress = 1f;
@@ -368,6 +465,81 @@ public class Pawn : MonoBehaviour
             {
                 transform.position = Vector3.Lerp(startVisualPos, targetVisualPos, moveProgress);
             }
+        }
+    }
+
+    void LateUpdate()
+    {
+        BlockData tool = IsPossessed || !IsControllable || (stats != null && stats.dead) ||
+                         World == null || !World.IsBlockPositionLoaded(LogicalGridPos)
+            ? null : JobTracker?.MiningTool;
+        if (tool != displayedMiningTool)
+        {
+            ClearMiningToolVisual();
+            if (tool != null)
+            {
+                displayedMiningTool = tool;
+                miningToolMesh = ItemVisuals.CreateToolMesh(tool);
+                miningToolMaterial = ItemVisuals.CreateToolMaterial(tool);
+                if (miningToolMesh != null && miningToolMaterial != null)
+                {
+                    miningToolModel = new GameObject("Mining Tool");
+                    miningToolModel.transform.SetParent(transform, false);
+                    miningToolModel.AddComponent<MeshFilter>().sharedMesh = miningToolMesh;
+                    miningToolModel.AddComponent<MeshRenderer>().sharedMaterial = miningToolMaterial;
+                }
+            }
+        }
+
+        if (miningToolModel == null) return;
+        Vector3 direction = (Vector3)JobTracker.MiningTarget + Vector3.one * 0.5f - transform.position;
+        direction.y = 0f;
+        if (direction.sqrMagnitude < 0.001f) direction = transform.forward;
+        direction.Normalize();
+        Vector3 right = Vector3.Cross(Vector3.up, direction);
+        miningToolModel.transform.position = transform.position + direction * 0.4f + right * 0.3f;
+        float swing = SimulationClock.Instance != null && SimulationClock.Instance.SimulationDeltaTime > 0f
+            ? Mathf.Sin(SimulationClock.Instance.SimulationTime * 12f) : 0f;
+        miningToolModel.transform.rotation = Quaternion.LookRotation(direction) *
+                                             Quaternion.Euler(swing * -45f, 35f, -30f);
+        miningToolModel.transform.localScale = Vector3.one * 0.5f;
+    }
+
+    private void ClearMiningToolVisual()
+    {
+        if (miningToolModel != null)
+        {
+            miningToolModel.SetActive(false);
+            if (Application.isPlaying) Destroy(miningToolModel);
+            else DestroyImmediate(miningToolModel);
+        }
+        if (miningToolMesh != null)
+        {
+            if (Application.isPlaying) Destroy(miningToolMesh);
+            else DestroyImmediate(miningToolMesh);
+        }
+        if (miningToolMaterial != null)
+        {
+            if (Application.isPlaying) Destroy(miningToolMaterial);
+            else DestroyImmediate(miningToolMaterial);
+        }
+        miningToolModel = null;
+        miningToolMesh = null;
+        miningToolMaterial = null;
+        displayedMiningTool = null;
+    }
+
+    private void TryAutoEat()
+    {
+        if (!IsControllable || IsPossessed || stats == null || stats.dead ||
+            stats.MaxHunger <= 0 || stats.CurrentHunger >= stats.MaxHunger ||
+            (long)stats.CurrentHunger * 100 > (long)stats.MaxHunger * Mathf.Clamp(autoEatHungerPercent, 0, 100))
+            return;
+
+        foreach (InventorySlot slot in inventory)
+        {
+            if (slot == null || slot.IsEmpty || !slot.block.IsFood || slot.block.hungerRestored <= 0) continue;
+            if (stats.TryEat(slot)) return;
         }
     }
 
@@ -456,49 +628,36 @@ public class Pawn : MonoBehaviour
     public int StoreItem(BlockData block, int amount, int incomingDurability = 0)
     {
         if (!IsControllable || block == null || amount <= 0) return amount;
-
-        // Try to stack
-        for (int i = inventory.Length - 1; i >= 0; i--)
-        {
-            if (!inventory[i].IsEmpty && inventory[i].block == block && inventory[i].count < inventory[i].MaxStack)
-            {
-                int space = inventory[i].MaxStack - inventory[i].count;
-                int transfer = Mathf.Min(space, amount);
-                inventory[i].count += transfer;
-                amount -= transfer;
-                if (amount <= 0) return 0;
-            }
-        }
-
-        // Find empty slot
-        for (int i = 0; i < inventory.Length; i++)
-        {
-            if (inventory[i].IsEmpty)
-            {
-                int transfer = Mathf.Min(block.maxToolUses > 0 ? 1 : 64, amount);
-                inventory[i].block = block;
-                inventory[i].count = transfer;
-                inventory[i].durability = incomingDurability > 0 ? incomingDurability : block.maxToolUses;
-                amount -= transfer;
-                if (amount <= 0) return 0;
-            }
-        }
-
-        return amount;
+        return InventorySlot.Store(inventory, block, amount, incomingDurability);
     }
 
-    private void Die()
+    private void Die(Pawn meatCollector = null)
     {
+        if (deathHandled) return;
+        deathHandled = true;
+        if (!IsControllable && World != null)
+        {
+            BlockData meat = WildlifeMeat;
+            if (meat != null)
+            {
+                int remaining = meatCollector != null ? meatCollector.StoreItem(meat, 1) : 1;
+                if (remaining > 0) DropItem(meat, remaining, 0);
+            }
+            else
+                Debug.LogError($"No meat item registered for {WildlifeSpecies}.", this);
+        }
         foreach (var slot in inventory)
         {
             if (!slot.IsEmpty)
-            {
-                GameObject dropObj = new GameObject("Drop_" + slot.block.blockName);
-                VoxelItemDrop dropScript = dropObj.AddComponent<VoxelItemDrop>();
-                dropScript.Initialize(slot.block, transform.position + (Vector3.up * 0.5f), World, slot.count, slot.durability);
-            }
+                DropItem(slot.block, slot.count, slot.durability);
         }
         Destroy(gameObject);
+    }
+
+    private void DropItem(BlockData item, int count, int durability)
+    {
+        var drop = new GameObject("Drop_" + item.blockName).AddComponent<VoxelItemDrop>();
+        drop.Initialize(item, transform.position + Vector3.up * 0.5f, World, count, durability);
     }
 
     public void Possess()

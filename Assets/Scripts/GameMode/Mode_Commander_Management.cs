@@ -4,12 +4,13 @@ using UnityEngine.Rendering;
 
 public partial class Mode_Commander
 {
-    private enum ManagementTab { Inventory, Zones, Orders, Pawn }
-    private static readonly string[] managementTabs = { "Inventory", "Zones", "Orders", "Pawn settings" };
+    private enum ManagementTab { Inventory, Zones, Orders, Pawn, Craft, Work }
+    private static readonly string[] managementTabs = { "Inventory", "Zones", "Orders", "Pawn settings", "Craft", "Work" };
+    private static readonly string[] orderPriorityOptions = { "1", "2", "3", "4" };
     private readonly List<PawnZone> colonyZones = new List<PawnZone>();
     private readonly List<ColonyWorkOrder> colonyOrders = new List<ColonyWorkOrder>();
-    private readonly Dictionary<object, Dictionary<Chunk, (int revision, Mesh mesh)>> areaTintMeshes =
-        new Dictionary<object, Dictionary<Chunk, (int revision, Mesh mesh)>>();
+    private readonly Dictionary<object, Dictionary<Chunk, (int revision, bool edgesOnly, Mesh mesh)>> areaTintMeshes =
+        new Dictionary<object, Dictionary<Chunk, (int revision, bool edgesOnly, Mesh mesh)>>();
     private readonly List<Chunk> unloadedZoneChunks = new List<Chunk>();
     private PawnZone selectedZone;
     private ColonyWorkOrder selectedOrder;
@@ -18,6 +19,7 @@ public partial class Mode_Commander
     private Vector2 detailScroll;
     private bool showZones = true;
     private bool showOrders = true;
+    private bool showZoneVisuals;
     private bool zoneNameFocused;
     private int nextZoneNumber;
     private int nextOrderNumber;
@@ -29,6 +31,7 @@ public partial class Mode_Commander
 
     public void CaptureDesignations(ColonySave save, Dictionary<PawnZone, int> zones, Dictionary<ColonyWorkOrder, int> orders)
     {
+        RemoveCompletedDesignations();
         foreach (var zone in colonyZones) save.CaptureZone(zone, zones);
         foreach (var order in colonyOrders)
         {
@@ -46,6 +49,40 @@ public partial class Mode_Commander
         colonyOrders.AddRange(orders);
         nextZoneNumber = Mathf.Max(nextZoneNumber, colonyZones.Count);
         nextOrderNumber = Mathf.Max(nextOrderNumber, colonyOrders.Count);
+        RemoveCompletedDesignations();
+    }
+
+    internal void RemoveCompletedDesignations()
+    {
+        float now = SimulationClock.Instance != null ? SimulationClock.Instance.SimulationTime : Time.time;
+        for (int i = colonyOrders.Count - 1; i >= 0; i--)
+        {
+            var order = colonyOrders[i];
+            order.RefreshCompletion(now);
+            if (!order.IsComplete && !order.IsCancelled) continue;
+            order.Cancel();
+            RemoveAreaTintMeshes(order);
+            colonyOrders.RemoveAt(i);
+            if (selectedOrder == order)
+            {
+                selectedOrder = null;
+                draggingAreaFace = selectedAreaFace = -1;
+            }
+        }
+        for (int i = colonyZones.Count - 1; i >= 0; i--)
+        {
+            var zone = colonyZones[i];
+            if (!zone.IsDeleted && !zone.IsTreeWorkComplete(ctrl.world, now)) continue;
+            RemoveZoneAssignments(zone);
+            RemoveAreaTintMeshes(zone);
+            colonyZones.RemoveAt(i);
+            if (selectedZone == zone)
+            {
+                selectedZone = null;
+                draggingAreaFace = selectedAreaFace = -1;
+                SetZoneNameFocus(false);
+            }
+        }
     }
     private const int MaxDesignationCells = 16384;
     private const string ZoneNameControl = "CommanderZoneName";
@@ -62,6 +99,12 @@ public partial class Mode_Commander
     private void OpenManagement(ManagementTab tab)
     {
         showCraftStation = false;
+        if (tab == ManagementTab.Zones) showZoneVisuals = false;
+        if (tab == ManagementTab.Craft)
+        {
+            selectedCraftRecipe = null;
+            craftScroll = Vector2.zero;
+        }
         draggingAreaFace = -1;
         managementTab = tab;
         SetZoneNameFocus(false);
@@ -98,7 +141,9 @@ public partial class Mode_Commander
 
     private Rect ManagementRect => managementTab == ManagementTab.Inventory
         ? GetInventoryRect(Screen.width, RosterRect, CommandBarRect, roster.Count)
-        : GetManagementRect(Screen.width, RosterRect, CommandBarRect);
+        : managementTab == ManagementTab.Work
+        ? GetWorkPrioritiesRect(Screen.width, RosterRect, ManagementBarRect)
+        : GetManagementRect(Screen.width, RosterRect, ManagementBarRect);
     private float DesignationListHeight => Mathf.Min(90f, ManagementRect.height * 0.25f);
 
     private static Rect GetManagementRect(float screenWidth, Rect roster, Rect bar)
@@ -106,6 +151,18 @@ public partial class Mode_Commander
         float width = Mathf.Clamp((screenWidth - 2f * PanelMargin) * 0.62f, 0f, 420f);
         Rect panel = GetManagementSpace(screenWidth, roster, bar);
         panel.width = width;
+        return panel;
+    }
+
+    private static Rect GetWorkPrioritiesRect(float screenWidth, Rect roster, Rect bar)
+    {
+        Rect panel = GetManagementSpace(screenWidth, roster, bar);
+        panel.width = Mathf.Min(panel.width, 200f + workPriorityTypes.Length * WorkPriorityColumnWidth);
+        panel.x = Mathf.Clamp(bar.center.x - panel.width * 0.5f, PanelMargin,
+            Mathf.Max(PanelMargin, screenWidth - PanelMargin - panel.width));
+        float bottom = panel.yMax;
+        panel.height = Mathf.Min(panel.height, 500f);
+        panel.y = bottom - panel.height;
         return panel;
     }
 
@@ -123,13 +180,14 @@ public partial class Mode_Commander
         zone.Name += $" #{++nextZoneNumber}";
         colonyZones.Add(zone);
         ctrl.world.RegisterHuntingZone(zone);
-        if (zone.kind == PawnZoneKind.Hunting)
+        if (zone.kind == PawnZoneKind.Hunting || zone.kind == PawnZoneKind.ChopTrees || zone.kind == PawnZoneKind.Grow)
             foreach (var pawn in selectedPawns)
                 if (CanWork(pawn)) pawn.AddZone(zone);
         selectedZone = zone;
+        selectedOrder = null;
         selectedAreaFace = -1;
         OpenManagement(ManagementTab.Zones);
-        ShowOrderMessage($"{zone.Name} created. Use -/+ or drag a handle to resize.");
+        ShowOrderMessage($"{zone.Name} created. Drag a face handle to resize.");
     }
 
     internal void DrawZoneTints()
@@ -137,7 +195,7 @@ public partial class Mode_Commander
         if (zoneTintShaderUnavailable || ctrl.world == null || ctrl.mainCamera == null) return;
         if (showZones)
             foreach (var zone in colonyZones)
-                if (zone.ShowTint) DrawSurfaceTint(zone, zone.Name, zone.min, zone.max, true, zone.Tint);
+                if (zone.ShowTint) DrawSurfaceTint(zone, zone.Name, zone.min, zone.max, true, zone.Tint, zone.TintEdgesOnly);
         if (!showOrders) return;
         foreach (var order in colonyOrders)
         {
@@ -177,11 +235,12 @@ public partial class Mode_Commander
         return true;
     }
 
-    private void DrawSurfaceTint(object area, string name, Vector3Int min, Vector3Int max, bool footprint, Color color)
+    private void DrawSurfaceTint(object area, string name, Vector3Int min, Vector3Int max, bool footprint, Color color,
+        bool edgesOnly = false)
     {
         if (!PrepareAreaTint(color)) return;
         if (!areaTintMeshes.TryGetValue(area, out var meshes))
-            areaTintMeshes.Add(area, meshes = new Dictionary<Chunk, (int revision, Mesh mesh)>());
+            areaTintMeshes.Add(area, meshes = new Dictionary<Chunk, (int revision, bool edgesOnly, Mesh mesh)>());
         foreach (var entry in meshes)
             if (entry.Key == null)
             {
@@ -196,10 +255,10 @@ public partial class Mode_Commander
             Vector3Int origin = chunk.chunkCoord * chunk.Size;
             if (max.x < origin.x || min.x >= origin.x + chunk.Size ||
                 max.z < origin.z || min.z >= origin.z + chunk.Size) continue;
-            if (!meshes.TryGetValue(chunk, out var tint) || tint.revision != chunk.MeshRevision)
+            if (!meshes.TryGetValue(chunk, out var tint) || tint.revision != chunk.MeshRevision || tint.edgesOnly != edgesOnly)
             {
                 if (tint.mesh != null) Object.Destroy(tint.mesh);
-                tint = (chunk.MeshRevision, chunk.CreateAreaTintMesh(name, min, max, footprint));
+                tint = (chunk.MeshRevision, edgesOnly, chunk.CreateAreaTintMesh(name, min, max, footprint, edgesOnly));
                 meshes[chunk] = tint;
             }
             if (tint.mesh != null) DrawTintMesh(tint.mesh, chunk.transform.localToWorldMatrix);
@@ -269,6 +328,11 @@ public partial class Mode_Commander
 
     private void DrawManagement()
     {
+        if (managementTab == ManagementTab.Craft)
+        {
+            DrawCraftStation(true);
+            return;
+        }
         Rect panel = ManagementRect;
         if (panel.width <= 16f || panel.height <= 12f) return;
         Event input = Event.current;
@@ -290,64 +354,107 @@ public partial class Mode_Commander
         {
             case ManagementTab.Zones: DrawZones(); break;
             case ManagementTab.Orders: DrawOrders(); break;
+            case ManagementTab.Work: DrawWorkPriorities(); break;
             case ManagementTab.Pawn:
                 detailScroll = GUILayout.BeginScrollView(detailScroll);
                 DrawPawnSettings();
                 GUILayout.EndScrollView();
                 break;
         }
-        SetZoneNameFocus(currentState == CommanderState.Menu && managementTab == ManagementTab.Zones &&
-            selectedZone != null && GUI.GetNameOfFocusedControl() == ZoneNameControl);
+        SetZoneNameFocus(currentState == CommanderState.Menu &&
+            (managementTab == ManagementTab.Zones || managementTab == ManagementTab.Orders) &&
+            GUI.GetNameOfFocusedControl() == ZoneNameControl);
         GUILayout.EndArea();
     }
 
     private void DrawZones()
     {
         showZones = GUILayout.Toggle(showZones, "Show zone overlays");
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("New home")) BeginZone(PawnZoneKind.Home);
-        if (GUILayout.Button("New allowed")) BeginZone(PawnZoneKind.Allowed);
-        if (GUILayout.Button("New avoid")) BeginZone(PawnZoneKind.Avoid);
-        if (GUILayout.Button("New forbidden")) BeginZone(PawnZoneKind.Forbidden);
-        GUILayout.EndHorizontal();
-        if (GUILayout.Button("New hunting zone")) BeginZone(PawnZoneKind.Hunting);
+        showOrders = GUILayout.Toggle(showOrders, "Show mining and placement overlays");
         designationScroll = GUILayout.BeginScrollView(designationScroll, GUILayout.Height(DesignationListHeight));
         foreach (var zone in colonyZones)
             if (GUILayout.Button($"{(zone == selectedZone ? "> " : "")}{zone.Name} ({zone.kind})"))
             {
+                if (selectedZone != zone) showZoneVisuals = false;
                 selectedZone = zone;
+                selectedOrder = null;
                 selectedAreaFace = -1;
                 detailScroll = Vector2.zero;
             }
+        foreach (var order in colonyOrders)
+            DrawOrderListEntry(order);
         GUILayout.EndScrollView();
+        if (selectedOrder != null)
+        {
+            DrawOrderDetails();
+            return;
+        }
         if (selectedZone == null)
         {
             GUILayout.Label("Draw a zone, then assign it to one or more pawns.");
             return;
         }
         var selected = selectedZone;
-        DrawAreaResizeControls(selected.min, selected.max, true);
+        Vector3Int size = selected.max - selected.min + Vector3Int.one;
+        GUILayout.Label($"Outline: {size.x} x {size.y} x {size.z} (X/Y/Z). Drag faces to resize.");
         detailScroll = GUILayout.BeginScrollView(detailScroll);
+        GUILayout.Label("Zone rules and surface tint apply at all heights; Y handles adjust the outline.");
         GUILayout.Label(selected.kind == PawnZoneKind.Home
             ? "Assigning this home replaces that pawn's current home."
             : selected.kind == PawnZoneKind.Allowed
                 ? "Assigned pawns stay inside any of their allowed zones."
                 : selected.kind == PawnZoneKind.Hunting
-                    ? "Prey inside are marked for assigned hunters; they are unmarked on leaving."
-                : $"{selected.kind} zone (all heights)");
+                    ? "Assigned hunters punch prey inside and collect the meat. Prey lose their zone mark when they leave."
+                : selected.kind == PawnZoneKind.ChopTrees
+                    ? "Assigned pawns harvest connected natural wood and leaves when any part is inside. Touching trees may be harvested together."
+                : selected.kind == PawnZoneKind.Grow
+                    ? "Assigned pawns till exposed dirt/grass by hand (faster with a hoe), collect seeds from grass, and plant the selected seeds from their inventories."
+                : $"{selected.kind} zone");
+        if (selected.kind == PawnZoneKind.Grow)
+        {
+            GUILayout.Label($"Crops selected: {selected.PlantSeeds.Count} (select any combination)");
+            if (BlockManager.Instance != null)
+                foreach (var seed in BlockManager.Instance.loadedBlocks)
+                    if (seed.seedPlant != null)
+                        selected.SetSeedSelected(seed, GUILayout.Toggle(selected.SelectsSeed(seed),
+                            seed.seedPlant.blockName));
+            GUILayout.Label("Available selected seeds are spread across the plot. No selection pauses growing.");
+            selected.WaitForFullGrowth = GUILayout.Toggle(selected.WaitForFullGrowth,
+                "Wait until the whole plot is mature before harvesting");
+            GUILayout.Label(selected.WaitForFullGrowth
+                ? "All usable growing tiles must be planted and mature. Pawns then harvest the batch and replant."
+                : "Pawns harvest each crop as it matures and replant using recovered seeds.");
+            GUILayout.Label("Harvests and seeds go into pawn inventories; overflow is dropped beside the crop.");
+        }
         GUI.SetNextControlName(ZoneNameControl);
         selected.Name = GUILayout.TextField(selected.Name, 48);
-        selected.ShowOutline = GUILayout.Toggle(selected.ShowOutline, "Show outline");
-        selected.OutlineColor = DrawZoneColor(selected.OutlineColor, selected.ShowOutline, false);
-        selected.ShowTint = GUILayout.Toggle(selected.ShowTint, "Show surface tint");
-        if (!selected.ShowTint) RemoveAreaTintMeshes(selected);
-        selected.Tint = DrawZoneColor(selected.Tint, selected.ShowTint, true);
-        GUILayout.Label(selected.kind == PawnZoneKind.Hunting ? "Assigned hunters" : "Assigned pawns");
-        foreach (var pawn in roster)
+        if (GUILayout.Button(showZoneVisuals ? "[-] Zone visuals" : "[+] Zone visuals"))
+            showZoneVisuals = !showZoneVisuals;
+        if (showZoneVisuals)
         {
-            bool assigned = pawn.IsAssignedTo(selected);
-            bool next = GUILayout.Toggle(assigned, PawnLabel(pawn));
-            if (assigned != next) pawn.SetZoneAssigned(selected, next);
+            selected.ShowOutline = GUILayout.Toggle(selected.ShowOutline, "Show outline");
+            selected.OutlineColor = DrawZoneColor(selected.OutlineColor, selected.ShowOutline, false);
+            selected.ShowTint = GUILayout.Toggle(selected.ShowTint, "Show surface tint");
+            if (!selected.ShowTint) RemoveAreaTintMeshes(selected);
+            bool wasEnabled = GUI.enabled;
+            GUI.enabled = wasEnabled && selected.ShowTint;
+            selected.TintEdgesOnly = GUILayout.Toggle(selected.TintEdgesOnly, "Tint edge blocks only");
+            GUI.enabled = wasEnabled;
+            selected.Tint = DrawZoneColor(selected.Tint, selected.ShowTint, true);
+        }
+        GUILayout.Label(selected.kind == PawnZoneKind.Hunting ? "Assigned hunters" : "Assigned pawns");
+        for (int i = 0; i < roster.Count; i += 2)
+        {
+            GUILayout.BeginHorizontal();
+            for (int j = i; j < Mathf.Min(i + 2, roster.Count); j++)
+            {
+                Pawn pawn = roster[j];
+                bool assigned = pawn.IsAssignedTo(selected);
+                if (DrawPawnAssignmentButton(pawn, assigned, PawnLabel(pawn)))
+                    pawn.SetZoneAssigned(selected, !assigned);
+            }
+            if (i + 1 >= roster.Count) GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
         }
         bool remove = GUILayout.Button("Delete zone");
         GUILayout.EndScrollView();
@@ -384,21 +491,47 @@ public partial class Mode_Commander
         showOrders = GUILayout.Toggle(showOrders, "Show work areas");
         designationScroll = GUILayout.BeginScrollView(designationScroll, GUILayout.Height(DesignationListHeight));
         foreach (var order in colonyOrders)
-        {
-            string status = order.IsComplete ? "Done" : order.NeedsMaterial ? "Needs material"
-                : order.WorkerCount == 0 ? "Unassigned" : $"{order.Remaining} left";
-            if (GUILayout.Button($"{(order == selectedOrder ? "> " : "")}{order.Name} | {status}"))
-            {
-                selectedOrder = order;
-                selectedAreaFace = -1;
-                detailScroll = Vector2.zero;
-            }
-        }
+            DrawOrderListEntry(order);
         GUILayout.EndScrollView();
-        if (selectedOrder == null) { GUILayout.Label("Use [M] Mine area or [B] Place area to create an order."); return; }
+        if (selectedOrder == null) { GUILayout.Label("Create a mine or place area in Zones, or use [M] / [B]."); return; }
+        DrawOrderDetails();
+    }
+
+    private void DrawOrderListEntry(ColonyWorkOrder order)
+    {
+        string status = order.IsComplete ? "Done" : order.NeedsMaterial ? "Needs material"
+            : order.WorkerCount == 0 ? "Unassigned" : $"{order.Remaining} left";
+        if (!GUILayout.Button($"{(order == selectedOrder ? "> " : "")}{order.Name} ({order.Kind}, P{order.Priority}) | {status}")) return;
+        selectedOrder = order;
+        selectedZone = null;
+        selectedAreaFace = -1;
+        detailScroll = Vector2.zero;
+    }
+
+    private static bool DrawPawnAssignmentButton(Pawn pawn, bool assigned, string label)
+    {
+        Color background = GUI.backgroundColor;
+        GUI.backgroundColor = Color.Lerp(Color.white, pawn.UiColor, 0.7f);
+        bool clicked = GUILayout.Button($"{(assigned ? "[Assigned] " : "")}{label}", GUILayout.Height(30f));
+        GUI.backgroundColor = background;
+        return clicked;
+    }
+
+    private void DrawOrderDetails()
+    {
         var selected = selectedOrder;
-        DrawAreaResizeControls(selected.Min, selected.Max, false);
+        Vector3Int size = selected.Max - selected.Min + Vector3Int.one;
+        GUILayout.Label($"Area: {size.x} x {size.y} x {size.z} (X/Y/Z). Drag faces to resize.");
         detailScroll = GUILayout.BeginScrollView(detailScroll);
+        GUI.SetNextControlName(ZoneNameControl);
+        selected.Name = GUILayout.TextField(selected.Name, 48);
+        GUILayout.Label("Order priority (1 is highest; compared within the same work type)");
+        GUILayout.BeginHorizontal();
+        for (int i = 0; i < orderPriorityOptions.Length; i++)
+            if (GUILayout.Button(selected.Priority == i + 1 ? $"[{orderPriorityOptions[i]}]" : orderPriorityOptions[i],
+                    PriorityStyle(i + 1), GUILayout.ExpandWidth(true)))
+                selected.Priority = i + 1;
+        GUILayout.EndHorizontal();
         selected.ShowOutline = GUILayout.Toggle(selected.ShowOutline, "Show outline");
         selected.ShowTint = GUILayout.Toggle(selected.ShowTint, "Show tint");
         if (!selected.ShowTint) RemoveAreaTintMeshes(selected);
@@ -420,16 +553,22 @@ public partial class Mode_Commander
         {
             GUILayout.Label("Workers (change assignments at any time)");
             if (selected.Material != null) GUILayout.Label("Builders use materials from their own inventory.");
-            foreach (var pawn in roster)
+            for (int i = 0; i < roster.Count; i += 2)
             {
-                var tracker = pawn.JobTracker;
-                if (tracker == null) continue;
-                bool assigned = selected.IsAssigned(tracker);
-                string label = PawnLabel(pawn);
-                if (selected.Material != null) label += $" ({pawn.CountItem(selected.Material)} materials)";
-                if (pawn.IsPossessed) label += " (possessed)";
-                bool next = GUILayout.Toggle(assigned, label);
-                if (assigned != next) selected.SetWorker(tracker, next);
+                GUILayout.BeginHorizontal();
+                for (int j = i; j < Mathf.Min(i + 2, roster.Count); j++)
+                {
+                    var pawn = roster[j];
+                    var tracker = pawn.JobTracker;
+                    if (tracker == null) continue;
+                    bool assigned = selected.IsAssigned(tracker);
+                    string label = PawnLabel(pawn);
+                    if (selected.Material != null) label += $" ({pawn.CountItem(selected.Material)} materials)";
+                    if (pawn.IsPossessed) label += " (possessed)";
+                    if (DrawPawnAssignmentButton(pawn, assigned, label)) selected.SetWorker(tracker, !assigned);
+                }
+                if (i + 1 >= roster.Count) GUILayout.FlexibleSpace();
+                GUILayout.EndHorizontal();
             }
         }
         bool remove = GUILayout.Button(selected.IsComplete ? "Dismiss order" : "Cancel remaining work");

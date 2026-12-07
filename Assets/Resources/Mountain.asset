@@ -12,11 +12,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 26b8308a94d7f6b4296cbf56875360c0, type: 3}
   m_Name: Mountain
   m_EditorClassIdentifier: 
+  preySpecies: 2
   biomeName: 
   debugColor: {r: 0, g: 1, b: 0, a: 1}
-  targetSize: 10
+  targetSize: 15
   optimalTemperature: 0.256
-  temperatureTolerance: 0.192
+  temperatureTolerance: 0.463
   surfaceBlock: {fileID: 11400000, guid: 6a3f01ec2b88181458bbe8257a54512c, type: 2}
   subSurfaceBlock: {fileID: 11400000, guid: d0c417f1261d8e54bbd3e0f09f75e11b, type: 2}
   baseHeight: 20

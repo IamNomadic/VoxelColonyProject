@@ -5,7 +5,10 @@ using System.Collections.Generic;
 public class Mode_Survival : IGameMode
 {
     private GameModeController ctrl;
-    private float interactReach = 6f;
+    internal const float InteractReach = 6f;
+    private const float PunchReach = 2.5f;
+    private static readonly int PawnLayerMask = LayerMask.GetMask("Pawn");
+    private readonly RaycastHit[] pawnHits = new RaycastHit[8];
     private float interactCooldown = 0.2f;
     private float lastInteractTime = 0f;
 
@@ -13,6 +16,15 @@ public class Mode_Survival : IGameMode
     private float miningProgress = 0f;
 
     private bool showInventory = false;
+    private bool showCrafting;
+    private Vector3Int? craftingStation;
+    private BlockData craftingStationBlock;
+    private CraftingRecipe[] craftingRecipes;
+    private CraftingRecipe activeRecipe;
+    private float craftProgress;
+    private Vector2 craftingScroll;
+    private string craftingMessage;
+    private bool reservedCraftingStation;
     private InventorySlot mouseItem = new InventorySlot();
 
     private bool isDragging = false;
@@ -41,6 +53,7 @@ public class Mode_Survival : IGameMode
 
     public void OnEnter()
     {
+        CloseCrafting();
         ResetMining();
         showInventory = false;
         mouseItem.Clear();
@@ -48,6 +61,7 @@ public class Mode_Survival : IGameMode
 
     public void OnExit()
     {
+        CloseCrafting();
         ResetMining();
         showInventory = false;
         DropItem(mouseItem.block, mouseItem.count, mouseItem.durability);
@@ -60,6 +74,7 @@ public class Mode_Survival : IGameMode
     {
         if (ctrl.IsInputLocked && showInventory)
         {
+            CloseCrafting();
             showInventory = false;
             if (!mouseItem.IsEmpty) DropItem(mouseItem.block, mouseItem.count, mouseItem.durability);
             mouseItem.Clear();
@@ -72,21 +87,47 @@ public class Mode_Survival : IGameMode
             return;
         }
 
-        // Toggle Inventory
-        if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.E)) ToggleInventory();
-
-        if (showInventory || ctrl.IsInputLocked) return;
-
-        if (SimulationClock.Instance != null && SimulationClock.Instance.GetCurrentSpeed() == SimulationClock.Speed.Paused)
+        if (showInventory && Input.GetKeyDown(KeyCode.Escape))
         {
+            ToggleInventory();
+            return;
+        }
+        if (Input.GetKeyDown(KeyCode.C))
+        {
+            if (showInventory) ToggleInventory();
+            OpenCrafting(null);
+        }
+        else if (Input.GetKeyDown(KeyCode.E) && !showInventory &&
+                 Physics.Raycast(ray, out RaycastHit stationHit, InteractReach, ctrl.interactionMask,
+                     QueryTriggerInteraction.Ignore) &&
+                 ctrl.world.GetBlock(stationHit.point - stationHit.normal * 0.05f)?.craftingTier > 0)
+            OpenCrafting(Vector3Int.FloorToInt(stationHit.point - stationHit.normal * 0.05f));
+        else if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.E)) ToggleInventory();
+
+        if (showCrafting && !ctrl.IsInputLocked) UpdateCrafting();
+
+        if (showInventory || ctrl.IsInputLocked)
+        {
+            ResetMining();
+            return;
+        }
+
+        if (SimulationClock.Instance == null || SimulationClock.Instance.GetCurrentSpeed() == SimulationClock.Speed.Paused)
+        {
+            return;
+        }
+
+        if (Input.GetMouseButtonDown(1) && IsHoldingFood(ctrl.HeldSlot))
+        {
+            if (ctrl.stats?.TryEat(ctrl.HeldSlot) == true) ResetMining();
             return;
         }
 
         // Drop item
         if (Input.GetKeyDown(KeyCode.Q))
         {
-            InventorySlot activeSlot = ctrl.inventory[27 + ctrl.currentSlotIndex];
-            if (!activeSlot.IsEmpty)
+            InventorySlot activeSlot = ctrl.HeldSlot;
+            if (activeSlot != null && !activeSlot.IsEmpty)
             {
                 DropItem(activeSlot.block, 1, activeSlot.durability);
                 activeSlot.count--;
@@ -94,7 +135,55 @@ public class Mode_Survival : IGameMode
             }
         }
 
-        bool hitSomething = Physics.Raycast(ray, out RaycastHit hit, interactReach, ctrl.interactionMask);
+        bool hitSomething = Physics.Raycast(ray, out RaycastHit hit, InteractReach, ctrl.interactionMask,
+            QueryTriggerInteraction.Ignore);
+        InventorySlot heldSlot = ctrl.HeldSlot;
+        bool bareHanded = heldSlot == null || heldSlot.IsEmpty;
+        if (bareHanded && Input.GetMouseButtonDown(0) && ctrl.PossessedPawn != null)
+        {
+            float reach = hitSomething ? Mathf.Min(PunchReach, hit.distance) : PunchReach;
+            if (TryPunchAlongRay(ray, ctrl.PossessedPawn, reach))
+            {
+                ResetMining();
+                return;
+            }
+        }
+
+        if (hitSomething && hit.collider.GetComponentInParent<Pawn>() != null)
+        {
+            ResetMining();
+            return;
+        }
+
+        if (hitSomething && Input.GetMouseButtonDown(1) && !bareHanded &&
+            (heldSlot.block.toolType == ToolType.Hoe || heldSlot.block.seedPlant != null))
+        {
+            ResetMining();
+            Vector3Int soil = Vector3Int.FloorToInt(hit.point - hit.normal * 0.05f);
+            string error;
+            bool success;
+            if (hit.normal.y < 0.5f)
+            {
+                success = false;
+                error = "Aim at the top of the soil to till or plant.";
+            }
+            else if (heldSlot.block.toolType == ToolType.Hoe)
+                success = Farming.TryTill(ctrl.world, soil, heldSlot, ctrl.inventory, out error);
+            else
+            {
+                var cc = ctrl.movement.GetComponent<CharacterController>();
+                var bounds = new Bounds((Vector3)(soil + Vector3Int.up) + Vector3.one * 0.5f, Vector3.one * 0.95f);
+                if (cc != null && cc.bounds.Intersects(bounds))
+                {
+                    success = false;
+                    error = "Move off the tile before planting.";
+                }
+                else success = Farming.TryPlant(ctrl.world, soil, heldSlot, out error);
+            }
+            if (!success) Debug.LogWarning(error, ctrl);
+            lastInteractTime = SimulationClock.Instance.SimulationTime;
+            return;
+        }
 
         // --- MINING ---
         if (Input.GetMouseButton(0))
@@ -113,9 +202,9 @@ public class Mode_Survival : IGameMode
                     else
                     {
                         float totalMiningSpeed = 1f;
-                        InventorySlot activeSlot = ctrl.inventory[27 + ctrl.currentSlotIndex];
+                        InventorySlot activeSlot = heldSlot;
 
-                        if (!activeSlot.IsEmpty && activeSlot.block.toolType != ToolType.None)
+                        if (!bareHanded && activeSlot.block.toolType != ToolType.None)
                         {
                             if (activeSlot.block.toolType == targetBlock.preferredTool)
                                 totalMiningSpeed = activeSlot.block.toolSpeedMultiplier;
@@ -125,17 +214,24 @@ public class Mode_Survival : IGameMode
 
                         if (miningProgress >= targetBlock.durability)
                         {
+                            if (!ctrl.world.TryModifyBlock(breakPos, null, out string error))
+                            {
+                                Debug.LogWarning(error, ctrl);
+                                ResetMining();
+                                return;
+                            }
                             Vector3 spawnPos = new Vector3(breakPos.x + 0.5f, breakPos.y + 0.5f, breakPos.z + 0.5f);
                             GameObject dropObj = new GameObject("Drop_" + targetBlock.blockName);
                             VoxelItemDrop dropScript = dropObj.AddComponent<VoxelItemDrop>();
 
-                            dropScript.Initialize(targetBlock, spawnPos, ctrl.world);
-
-                            ctrl.world.ModifyBlock(breakPosFloat, null);
+                            dropScript.Initialize(targetBlock.cropHarvest != null ? targetBlock.cropHarvest : targetBlock,
+                                spawnPos, ctrl.world);
+                            if (targetBlock.cropSeed != null)
+                                Farming.GiveOrDrop(ctrl.world, breakPos, ctrl.inventory, targetBlock.cropSeed, 1);
                             ResetMining();
                             lastInteractTime = SimulationClock.Instance.SimulationTime;
 
-                            if (!activeSlot.IsEmpty && activeSlot.block.maxToolUses > 0)
+                            if (!bareHanded && activeSlot.block.maxToolUses > 0)
                             {
                                 activeSlot.durability--;
                                 if (activeSlot.durability <= 0) activeSlot.Clear();
@@ -153,21 +249,23 @@ public class Mode_Survival : IGameMode
         {
             if (hitSomething)
             {
-                InventorySlot activeSlot = ctrl.inventory[27 + ctrl.currentSlotIndex];
+                InventorySlot activeSlot = heldSlot;
 
-                if (!activeSlot.IsEmpty && activeSlot.block.maxToolUses <= 0)
+                if (!bareHanded && !IsHoldingFood(activeSlot) && activeSlot.block.CanPlace)
                 {
-                    Vector3 placePos = hit.point + (hit.normal * 0.05f);
-                    Vector3Int targetIntPos = new Vector3Int(Mathf.FloorToInt(placePos.x), Mathf.FloorToInt(placePos.y), Mathf.FloorToInt(placePos.z));
+                    Vector3Int targetIntPos = GameModeController.GetPlacementCell(hit.point, hit.normal);
                     Vector3 blockCenter = new Vector3(targetIntPos.x + 0.5f, targetIntPos.y + 0.5f, targetIntPos.z + 0.5f);
                     Bounds blockBounds = new Bounds(blockCenter, new Vector3(0.95f, 0.95f, 0.95f));
                     CharacterController cc = ctrl.movement.GetComponent<CharacterController>();
 
                     if (cc == null || !cc.bounds.Intersects(blockBounds))
                     {
-                        ctrl.world.ModifyBlock(placePos, activeSlot.block);
-                        activeSlot.count--;
-                        if (activeSlot.count <= 0) activeSlot.Clear();
+                        if (ctrl.world.TryModifyBlock(targetIntPos, activeSlot.block, out string error))
+                        {
+                            activeSlot.count--;
+                            if (activeSlot.count <= 0) activeSlot.Clear();
+                        }
+                        else Debug.LogWarning(error, ctrl);
                         lastInteractTime = SimulationClock.Instance.SimulationTime;
                     }
                 }
@@ -175,8 +273,47 @@ public class Mode_Survival : IGameMode
         }
     }
 
+    private static bool IsHoldingFood(InventorySlot slot) => slot != null && !slot.IsEmpty && slot.block.IsFood;
+
+    internal bool TryPunchAlongRay(Ray ray, Pawn attacker, float reach)
+    {
+        if (attacker == null || !attacker.IsPossessed || attacker.stats?.dead == true) return false;
+        reach = Mathf.Min(reach, PunchReach);
+        int mask = PawnLayerMask | ctrl.interactionMask.value;
+        int count = Physics.RaycastNonAlloc(ray, pawnHits, reach, mask, QueryTriggerInteraction.Collide);
+        RaycastHit[] hits = pawnHits;
+        if (count == pawnHits.Length)
+        {
+            hits = Physics.RaycastAll(ray, reach, mask, QueryTriggerInteraction.Collide);
+            count = hits.Length;
+        }
+
+        Pawn closest = null;
+        float distance = float.PositiveInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            Pawn candidate = hits[i].collider.GetComponentInParent<Pawn>();
+            if (candidate == null || candidate == attacker || candidate.World != attacker.World ||
+                candidate.stats == null || candidate.stats.dead || hits[i].distance >= distance) continue;
+            closest = candidate;
+            distance = hits[i].distance;
+        }
+        if (closest == null) return false;
+        TryPunch(attacker, closest, distance);
+        return true;
+    }
+
+    internal static void TryPunch(Pawn attacker, Pawn target, float distance)
+    {
+        if (attacker == null || target == null || target == attacker || !attacker.IsPossessed ||
+            attacker.stats?.dead == true || target.World != attacker.World ||
+            !target.isActiveAndEnabled || distance > PunchReach) return;
+        target.stats?.TakeDamage(Pawn.PunchDamage);
+    }
+
     private void ToggleInventory()
     {
+        CloseCrafting();
         showInventory = !showInventory;
         ctrl.movement.InputLocked = showInventory;
         Cursor.visible = showInventory;
@@ -206,7 +343,8 @@ public class Mode_Survival : IGameMode
 
         if (showInventory)
         {
-            DrawMinecraftInventory();
+            if (showCrafting) DrawCrafting();
+            else DrawMinecraftInventory();
             return;
         }
 
@@ -216,9 +354,7 @@ public class Mode_Survival : IGameMode
         float startX = (Screen.width - hotbarWidth) / 2f;
         float startY = Screen.height - slotSize - 20f;
 
-        GUI.color = new Color(0.1f, 0.1f, 0.1f, 0.6f);
-        GUI.DrawTexture(new Rect(startX - 10, startY - 10, hotbarWidth + 20, slotSize + 20), Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        GUI.Box(new Rect(startX - 10, startY - 10, hotbarWidth + 20, slotSize + 20), "");
 
         for (int i = 0; i < 9; i++)
         {
@@ -227,14 +363,20 @@ public class Mode_Survival : IGameMode
             GUI.Label(new Rect(r.x + 3, r.y + 1, 18, 18), (i + 1).ToString());
         }
 
-        InventorySlot activeSlot = ctrl.inventory[27 + ctrl.currentSlotIndex];
-        string blockName = !activeSlot.IsEmpty ? activeSlot.block.blockName : "";
+        InventorySlot activeSlot = ctrl.HeldSlot;
+        bool bareHanded = activeSlot == null || activeSlot.IsEmpty;
+        string blockName = bareHanded ? (ctrl.PossessedPawn != null ? "Bare hands" : "") : activeSlot.block.blockName;
         GUIStyle centerText = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 16, fontStyle = FontStyle.Bold };
         GUI.Label(new Rect(startX, startY - 30, hotbarWidth, 30), $"<color=white>{blockName}</color>", centerText);
 
         GUIStyle hintStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 12 };
-        GUI.Label(new Rect(startX, startY - 50, hotbarWidth, 20), "E / Tab: inventory  |  Q: drop  |  1-9 / scroll: select", hintStyle);
-        GUI.Label(new Rect(startX, startY - 70, hotbarWidth, 20), "LMB: mine  |  RMB: place", hintStyle);
+        GUI.Label(new Rect(startX, startY - 50, hotbarWidth, 20), "E: use station / inventory  |  C: craft  |  Tab: inventory  |  Q: drop", hintStyle);
+        string actionHint = !bareHanded && activeSlot.block.toolType == ToolType.Hoe ? "LMB: mine  |  RMB: till dirt / grass"
+            : !bareHanded && activeSlot.block.seedPlant != null ? "LMB: mine  |  RMB: plant on tilled soil"
+            : IsHoldingFood(activeSlot) ? "LMB: mine  |  RMB: eat"
+            : ctrl.PossessedPawn == null ? "LMB: mine  |  RMB: place"
+            : bareHanded ? "LMB: punch / hold to break blocks" : "LMB: mine  |  RMB: place  |  0: bare hands";
+        GUI.Label(new Rect(startX, startY - 70, hotbarWidth, 20), actionHint, hintStyle);
 
         if (miningTarget.HasValue && miningProgress > 0f)
         {
@@ -254,13 +396,143 @@ public class Mode_Survival : IGameMode
         }
     }
 
+    private void CloseCrafting()
+    {
+        showCrafting = false;
+        StopCrafting();
+        craftingStation = null;
+        craftingStationBlock = null;
+    }
+
+    private void StopCrafting()
+    {
+        if (reservedCraftingStation && craftingStation.HasValue)
+            ctrl.world.Crafting.ReleaseManualStation(craftingStation.Value);
+        reservedCraftingStation = false;
+        activeRecipe = null;
+        craftProgress = 0f;
+    }
+
+    private void OpenCrafting(Vector3Int? station)
+    {
+        CloseCrafting();
+        ResetMining();
+        craftingStation = station;
+        craftingStationBlock = station.HasValue ? ctrl.world.GetBlock(station.Value) : null;
+        craftingRecipes = CraftingRecipe.LoadAll();
+        craftingMessage = null;
+        showCrafting = showInventory = true;
+        ctrl.movement.InputLocked = true;
+        Cursor.visible = true;
+        Cursor.lockState = CursorLockMode.None;
+    }
+
+    private bool CanUseCraftingStation() => !craftingStation.HasValue ||
+        (ctrl.world.IsBlockPositionLoaded(craftingStation.Value) &&
+         ctrl.world.GetBlock(craftingStation.Value) == craftingStationBlock &&
+         Vector3.Distance(ctrl.mainCamera.transform.position, (Vector3)craftingStation.Value + Vector3.one * 0.5f)
+             <= InteractReach + 1f &&
+         !PawnJobTracker.IsCraftStationOccupiedInWorld(ctrl.world, craftingStation.Value) &&
+         (reservedCraftingStation || !ctrl.world.Crafting.IsManualStationOccupied(craftingStation.Value)));
+
+    private void CraftingError(string message)
+    {
+        StopCrafting();
+        craftingMessage = message;
+        Debug.LogWarning(message, ctrl);
+    }
+
+    private static float CraftingSpeed(bool possessing) => possessing ? 2f : 1f;
+
+    private void UpdateCrafting()
+    {
+        if (activeRecipe == null) return;
+        if (!CanUseCraftingStation())
+        {
+            CraftingError("Crafting stopped: the station is unavailable, occupied, or out of reach.");
+            return;
+        }
+        if (!activeRecipe.CanCraftAt(craftingStationBlock) ||
+            !activeRecipe.TryTakeInventoryIngredients(ctrl.inventory, false))
+        {
+            CraftingError("Crafting stopped: the recipe or inventory ingredients are no longer available.");
+            return;
+        }
+        float delta = SimulationClock.Instance != null ? SimulationClock.Instance.SimulationDeltaTime : 0f;
+        craftProgress += delta * CraftingSpeed(ctrl.PossessedPawn != null);
+        if (craftProgress < activeRecipe.craftSeconds) return;
+        if (!activeRecipe.TryTakeInventoryIngredients(ctrl.inventory, true))
+        {
+            CraftingError("Crafting stopped: missing inventory ingredients.");
+            return;
+        }
+        Farming.GiveOrDrop(ctrl.world, Vector3Int.FloorToInt(ctrl.movement.transform.position), ctrl.inventory,
+            activeRecipe.output, activeRecipe.outputCount);
+        craftingMessage = $"Crafted {activeRecipe.outputCount} x {activeRecipe.output.blockName}.";
+        StopCrafting();
+    }
+
+    private void DrawCrafting()
+    {
+        float width = Mathf.Min(500f, Screen.width - 20f);
+        float height = Mathf.Min(540f, Screen.height - 20f);
+        GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f,
+            width, height), GUI.skin.box);
+        GUILayout.Label(craftingStation.HasValue ? $"Crafting: {craftingStationBlock.blockName}" : "Hand crafting (tier 0)");
+        GUILayout.Label($"Uses your inventory | {CraftingSpeed(ctrl.PossessedPawn != null):0}x speed");
+        GUILayout.Label("Ingredients are used on completion. Closing cancels the batch.");
+        if (!CanUseCraftingStation()) GUILayout.Label("Station unavailable, occupied, or out of reach.");
+        if (activeRecipe != null)
+        {
+            GUILayout.Label($"{activeRecipe.name}: {Mathf.Clamp01(craftProgress / activeRecipe.craftSeconds):P0}");
+            if (GUILayout.Button("Cancel")) StopCrafting();
+        }
+        if (!string.IsNullOrEmpty(craftingMessage)) GUILayout.Label(craftingMessage);
+        craftingScroll = GUILayout.BeginScrollView(craftingScroll);
+        foreach (var recipe in craftingRecipes)
+        {
+            if (!recipe.CanCraftAt(craftingStationBlock)) continue;
+            if (!recipe.IsValid(out string error)) { GUILayout.Label(error); continue; }
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.Label($"{recipe.outputCount} x {recipe.output.blockName} | {recipe.craftSeconds / CraftingSpeed(ctrl.PossessedPawn != null):0.#}s");
+            foreach (var ingredient in recipe.ingredients)
+                GUILayout.Label($"{ingredient.count} x {ingredient.item.blockName}");
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && activeRecipe == null && CanUseCraftingStation() &&
+                          recipe.TryTakeInventoryIngredients(ctrl.inventory, false);
+            if (GUILayout.Button("Craft"))
+            {
+                try
+                {
+                    activeRecipe = CraftingRecipe.Resolve(recipe.name);
+                    if (craftingStation.HasValue)
+                    {
+                        reservedCraftingStation = ctrl.world.Crafting.TryReserveManualStation(craftingStation.Value);
+                        if (!reservedCraftingStation)
+                            throw new System.InvalidOperationException("The station is occupied.");
+                    }
+                    craftProgress = 0f;
+                    craftingMessage = null;
+                }
+                catch (System.IO.InvalidDataException exception) { CraftingError(exception.Message); }
+                catch (System.InvalidOperationException exception) { CraftingError(exception.Message); }
+            }
+            GUI.enabled = enabled;
+            GUILayout.EndVertical();
+        }
+        GUILayout.EndScrollView();
+        if (GUILayout.Button("Close")) ToggleInventory();
+        GUILayout.EndArea();
+    }
+
     private void DrawSurvivalStatus()
     {
-        float height = ctrl.stats != null ? 92f : 30f;
+        float height = ctrl.stats != null ? 134f : 30f;
         if (ctrl.PossessedPawn != null) height += 23f;
-        GUI.color = new Color(0.06f, 0.08f, 0.1f, 0.88f);
-        GUI.DrawTexture(new Rect(10, 10, 240, height), Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        InventorySlot held = ctrl.HeldSlot;
+        bool showEat = ctrl.stats != null && IsHoldingFood(held);
+        if (showEat) height += 23f;
+        GUI.Box(new Rect(10, 10, 240, height), "");
 
         GUIStyle heading = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, fontSize = 14 };
         GUI.Label(new Rect(20, 15, 220, 22), "SURVIVAL", heading);
@@ -268,13 +540,21 @@ public class Mode_Survival : IGameMode
         {
             DrawStatBar(new Rect(20, 39, 220, 20), "Health", ctrl.stats.CurrentHealth, ctrl.stats.MaxHealth, new Color(0.75f, 0.2f, 0.2f));
             DrawStatBar(new Rect(20, 65, 220, 20), "Hunger", ctrl.stats.CurrentHunger, ctrl.stats.MaxHunger, new Color(0.78f, 0.48f, 0.13f));
+            string saturation = ctrl.stats.CurrentHunger == ctrl.stats.MaxHunger ? "" : " banked";
+            GUI.Label(new Rect(20, 87, 220, 20), $"Saturation: {Mathf.CeilToInt(ctrl.stats.HungerSaturationSeconds)}s{saturation}");
+            string drain = ctrl.stats.HungerDrainSeconds > 0f
+                ? $"{ctrl.stats.HungerDrainMultiplier:0.##}x ({Mathf.CeilToInt(ctrl.stats.HungerDrainSeconds)}s)"
+                : "Normal";
+            GUI.Label(new Rect(20, 109, 220, 20), $"Hunger drain: {drain}");
         }
 
+        float labelY = ctrl.stats != null ? 132f : 30f;
         if (ctrl.PossessedPawn != null)
         {
-            float labelY = ctrl.stats != null ? 92f : 30f;
             GUI.Label(new Rect(20, labelY, 220, 22), $"Controlling: {ctrl.PossessedPawn.name}  [F] Eject");
+            labelY += 23f;
         }
+        if (showEat) GUI.Label(new Rect(20, labelY, 220, 22), $"[RMB] Eat {held.block.blockName}");
     }
 
     private void DrawStatBar(Rect rect, string label, int current, int maximum, Color color)
@@ -300,6 +580,16 @@ public class Mode_Survival : IGameMode
 
         Rect windowRect = new Rect(cx, cy, w, h);
         GUI.Box(windowRect, "<b>Inventory</b>");
+        if (GUI.Button(new Rect(cx + w - 180f, cy + 5f, 160f, 28f), "Hand crafting [C]"))
+        {
+            if (!mouseItem.IsEmpty)
+            {
+                DropItem(mouseItem.block, mouseItem.count, mouseItem.durability);
+                mouseItem.Clear();
+            }
+            OpenCrafting(null);
+            return;
+        }
 
         Event e = Event.current;
         int hoveredSlotIndex = -1;
@@ -384,8 +674,7 @@ public class Mode_Survival : IGameMode
         if (!mouseItem.IsEmpty)
         {
             Rect mouseRect = new Rect(e.mousePosition.x - slotSize / 2, e.mousePosition.y - slotSize / 2, slotSize, slotSize);
-            GUI.color = mouseItem.block.blockColor;
-            GUI.DrawTexture(new Rect(mouseRect.x + 8, mouseRect.y + 8, mouseRect.width - 16, mouseRect.height - 16), Texture2D.whiteTexture);
+            ItemVisuals.DrawIcon(new Rect(mouseRect.x + 8, mouseRect.y + 8, mouseRect.width - 16, mouseRect.height - 16), mouseItem.block);
             GUI.color = Color.white;
 
             if (mouseItem.block.maxToolUses > 0)
@@ -423,15 +712,13 @@ public class Mode_Survival : IGameMode
             }
         }
 
-        DrawInventorySlot(rect, renderBlock, renderCount, renderDur, index == 27 + ctrl.currentSlotIndex);
+        DrawInventorySlot(rect, renderBlock, renderCount, renderDur, !ctrl.EmptyHandSelected && index == 27 + ctrl.currentSlotIndex);
     }
 
     internal static void DrawInventorySlot(Rect rect, BlockData block, int count, int durability, bool highlighted)
     {
         Color previous = GUI.color;
-        GUI.color = new Color(0.2f, 0.2f, 0.2f, 1f);
-        GUI.DrawTexture(rect, Texture2D.whiteTexture);
-        GUI.color = Color.white;
+        GUI.Box(rect, "");
 
         if (highlighted)
         {
@@ -444,8 +731,7 @@ public class Mode_Survival : IGameMode
         {
             float inset = rect.width / 6f;
             Rect iconRect = new Rect(rect.x + inset, rect.y + inset, rect.width - 2 * inset, rect.height - 2 * inset);
-            GUI.color = block.blockColor;
-            GUI.DrawTexture(iconRect, Texture2D.whiteTexture);
+            ItemVisuals.DrawIcon(iconRect, block);
             GUI.color = Color.white;
 
             if (block.maxToolUses > 0)

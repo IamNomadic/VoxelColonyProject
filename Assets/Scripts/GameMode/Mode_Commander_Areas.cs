@@ -49,7 +49,7 @@ public partial class Mode_Commander
                 float distance = float.PositiveInfinity;
                 if (zone.ShowOutline && AreaBounds(zone.min, zone.max).IntersectRay(ray, out float outlineHit))
                     distance = outlineHit;
-                if (hitTerrain && zone.ShowTint && zone.Contains(terrainCell))
+                if (hitTerrain && zone.ShowTint && zone.ContainsTint(terrainCell))
                     distance = Mathf.Min(distance, hit.distance);
                 if (!IsBetterHit(distance, zone.min, zone.max, true)) continue;
                 zoneHit = zone;
@@ -61,12 +61,14 @@ public partial class Mode_Commander
         if (zoneHit != null)
         {
             selectedZone = zoneHit;
+            selectedOrder = null;
             OpenManagement(ManagementTab.Zones);
         }
         else
         {
             selectedOrder = orderHit;
-            OpenManagement(ManagementTab.Orders);
+            selectedZone = null;
+            OpenManagement(ManagementTab.Zones);
         }
         return true;
     }
@@ -81,7 +83,7 @@ public partial class Mode_Commander
     private bool TryGetSelectedArea(out Vector3Int min, out Vector3Int max, out bool footprint)
     {
         min = max = default;
-        footprint = managementTab == ManagementTab.Zones;
+        footprint = managementTab == ManagementTab.Zones && selectedZone != null;
         if (currentState != CommanderState.Menu) return false;
         if (footprint && selectedZone != null)
         {
@@ -89,7 +91,8 @@ public partial class Mode_Commander
             max = selectedZone.max;
             return true;
         }
-        if (managementTab != ManagementTab.Orders || selectedOrder == null || selectedOrder.IsCancelled) return false;
+        if ((managementTab != ManagementTab.Orders && managementTab != ManagementTab.Zones) ||
+            selectedOrder == null || selectedOrder.IsCancelled) return false;
         min = selectedOrder.Min;
         max = selectedOrder.Max;
         return true;
@@ -128,7 +131,7 @@ public partial class Mode_Commander
 
         if (overPanels || isDraggingSelect || !Input.GetMouseButtonDown(0)) return false;
         Bounds bounds = AreaBounds(min, max);
-        LayoutAreaHandles(bounds, footprint);
+        LayoutAreaHandles(bounds);
         for (int face = 0; face < areaHandles.Length; face++)
         {
             if (!areaHandles[face].Contains(mouse)) continue;
@@ -175,7 +178,9 @@ public partial class Mode_Commander
         for (int other = 0; other < 3; other++)
             if (other != axis && (!footprint || other != 1))
                 crossSection *= (long)max[other] - min[other] + 1;
-        long limit = Math.Max(1, MaxDesignationCells / crossSection);
+        long limit = footprint && axis == 1
+            ? Chunk.WORLD_HEIGHT
+            : Math.Max(1, MaxDesignationCells / crossSection);
         if (face % 2 == 0)
         {
             long lower = Math.Max(axis == 1 ? 0 : int.MinValue, max[axis] - limit + 1);
@@ -198,13 +203,12 @@ public partial class Mode_Commander
 
     private static Vector2 AreaScreenPoint(Vector3 point) => new Vector2(point.x, Screen.height - point.y);
 
-    private void LayoutAreaHandles(Bounds bounds, bool footprint)
+    private void LayoutAreaHandles(Bounds bounds)
     {
         var camera = ctrl.mainCamera;
         for (int face = 0; face < areaHandles.Length; face++)
         {
             areaHandles[face] = default;
-            if (footprint && face / 2 == 1) continue;
             Vector3 screen = camera.WorldToScreenPoint(AreaFaceCenter(bounds, face));
             if (screen.z < camera.nearClipPlane || screen.z > camera.farClipPlane ||
                 !camera.pixelRect.Contains(new Vector2(screen.x, screen.y))) continue;
@@ -234,7 +238,7 @@ public partial class Mode_Commander
             DrawTargetPreviewGUI(min, max, footprint ? selectedZone.OutlineColor : GetJobColor(selectedOrder.Kind),
                 3f, selectedAreaFace);
         if (cameraLookCaptured) return;
-        LayoutAreaHandles(bounds, footprint);
+        LayoutAreaHandles(bounds);
         Color previous = GUI.color;
         for (int face = 0; face < areaHandles.Length; face++)
         {
@@ -248,43 +252,4 @@ public partial class Mode_Commander
         GUI.color = previous;
     }
 
-    private void DrawAreaResizeControls(Vector3Int min, Vector3Int max, bool footprint)
-    {
-        if (draggingAreaFace >= 0)
-        {
-            min = areaPreviewMin;
-            max = areaPreviewMax;
-        }
-        Vector3Int size = max - min + Vector3Int.one;
-        string dimensions = footprint ? $"{size.x} x {size.z} (X/Z)" : $"{size.x} x {size.y} x {size.z} (X/Y/Z)";
-        GUILayout.Label($"{dimensions}  |  Resize faces (- shrinks, + grows)");
-        for (int side = 0; side < 2; side++)
-        {
-            GUILayout.BeginHorizontal();
-            for (int axis = 0; axis < 3; axis++)
-            {
-                if (footprint && axis == 1) continue;
-                int face = axis * 2 + side;
-                DrawAreaResizeButton(min, max, footprint, face, -1, $"{areaFaceLabels[face]}  -");
-                DrawAreaResizeButton(min, max, footprint, face, 1, $"{areaFaceLabels[face]}  +");
-                if (axis < 2) GUILayout.Space(6f);
-            }
-            GUILayout.EndHorizontal();
-        }
-    }
-
-    private void DrawAreaResizeButton(Vector3Int min, Vector3Int max, bool footprint, int face, int step, string label)
-    {
-        var newMin = min;
-        var newMax = max;
-        MoveAreaFace(ref newMin, ref newMax, face, step, footprint);
-        bool wasEnabled = GUI.enabled;
-        GUI.enabled = wasEnabled && (min != newMin || max != newMax);
-        if (GUILayout.Button(label))
-        {
-            selectedAreaFace = face;
-            ApplyAreaResize(min, max, newMin, newMax, footprint);
-        }
-        GUI.enabled = wasEnabled;
-    }
 }

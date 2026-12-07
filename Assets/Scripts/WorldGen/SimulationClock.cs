@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 
+[DefaultExecutionOrder(-1000)]
 public class SimulationClock : MonoBehaviour
 {
     public static SimulationClock Instance { get; private set; }
@@ -41,6 +42,11 @@ public class SimulationClock : MonoBehaviour
         }
 
         Instance = this;
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
     }
 
     private void Update()

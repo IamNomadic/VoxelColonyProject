@@ -1,0 +1,15 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670d1da1f5a87064b97b4c7d04330481, type: 3}
+  m_Name: Bread
+  blockName: Bread
+  inventoryOnly: 1
+  itemType: 1
+  hungerRestored: 15
+  hungerSaturationBonus: 20
+  blockColor: {r: 0.75, g: 0.45, b: 0.18, a: 1}
+  boundsMax: {x: 0.9, y: 0.45, z: 0.6}
+  mainUV: {x: 1, y: 0}

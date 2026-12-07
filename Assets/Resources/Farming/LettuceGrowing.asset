@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670d1da1f5a87064b97b4c7d04330481, type: 3}
+  m_Name: LettuceGrowing
+  blockName: Partially Grown Lettuce
+  blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
+  blockColor: {r: 0.25, g: 0.7, b: 0.15, a: 1}
+  boundsMin: {x: 0.2, y: 0, z: 0.2}
+  boundsMax: {x: 0.8, y: 0.3, z: 0.8}
+  mainUV: {x: 1, y: 0}
+  isGrowable: 1
+  growthChance: 0.5
+  growsOn: {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501002, type: 2}
+  growsIntoBlock: {fileID: 11400000, guid: e8c10000000040008000000000000005, type: 2}
+  cropHarvest: {fileID: 11400000, guid: e8c10000000040008000000000000002, type: 2}

@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 670d1da1f5a87064b97b4c7d04330481, type: 3}
+  m_Name: Planks
+  m_EditorClassIdentifier:
+  blockName: Planks
+  blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
+  blockColor: {r: 1, g: 1, b: 1, a: 1}
+  tintWithBlockColor: 0
+  blockScale: {x: 1, y: 1, z: 1}
+  isLiquid: 0
+  maxToolUses: 0
+  durability: 1
+  preferredTool: 2
+  boundsMin: {x: 0, y: 0, z: 0}
+  boundsMax: {x: 1, y: 1, z: 1}
+  isTransparent: 0
+  textureLayout: 0
+  mainUV: {x: 3, y: 0}

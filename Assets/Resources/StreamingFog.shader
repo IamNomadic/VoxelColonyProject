@@ -134,17 +134,23 @@ Shader "Hidden/Voxel Colony/Streaming Fog"
                 float2 uv = GetNormalizedScreenSpaceUV(positionCS);
                 float depth = SampleSceneDepth(uv);
                 #if UNITY_REVERSED_Z
-                    if (depth <= 0.0 || depth >= 1.0) discard;
+                    bool background = depth <= 0.0;
                 #else
-                    if (depth <= 0.0 || depth >= 1.0) discard;
+                    bool background = depth >= 1.0;
                     depth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
                 #endif
 
                 float3 origin = ComputeWorldSpacePosition(uv, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP) / _ChunkSize;
-                float3 ray = ComputeWorldSpacePosition(uv, depth, UNITY_MATRIX_I_VP) / _ChunkSize - origin;
+                // Empty pixels still need to trace the unloaded boundary, using the camera far plane.
+                float rayDepth = background ? UNITY_RAW_FAR_CLIP_VALUE : depth;
+                float3 ray = ComputeWorldSpacePosition(uv, rayDepth, UNITY_MATRIX_I_VP) / _ChunkSize - origin;
                 float surfaceDistance = length(ray);
                 if (surfaceDistance < 1e-6) discard;
-                float opacity = TraceChunkFog(origin, ray / surfaceDistance, surfaceDistance);
+                float3 direction = ray / surfaceDistance;
+                float opacity = TraceChunkFog(origin, direction, surfaceDistance);
+                // Keep horizon cuts hidden without obscuring the sky or sun higher overhead.
+                if (background)
+                    opacity *= 1.0 - smoothstep(0.0348995, 0.2079117, direction.y); // 2 to 12 degrees.
                 if (opacity <= 0.0) discard;
                 return float4(_FogColor.rgb, opacity);
             }

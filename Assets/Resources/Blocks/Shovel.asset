@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Shovel
   m_EditorClassIdentifier: 
   blockName: Shovel
+  itemType: 2
   isWaterSource: 0
   blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
   blockColor: {r: 1, g: 1, b: 1, a: 1}
@@ -31,7 +32,7 @@ MonoBehaviour:
   cullSameTransparent: 0
   voxelModel: {fileID: 0}
   textureLayout: 0
-  mainUV: {x: 0, y: 5}
+  mainUV: {x: 0, y: 4}
   topUV: {x: 0, y: 0}
   bottomUV: {x: 0, y: 0}
   frontUV: {x: 1, y: 0}

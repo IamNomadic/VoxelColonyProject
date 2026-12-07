@@ -13,7 +13,8 @@ public sealed class CraftingRecipe : ScriptableObject
         [Min(1)] public int count;
     }
 
-    [Min(1)] public int tier = 1;
+    [Min(0), Tooltip("Tier 0 can be crafted without a station.")] public int tier = 1;
+    public CraftingStationType stationType;
     [Min(0.1f)] public float craftSeconds = 5f;
     public Ingredient[] ingredients;
     public BlockData output;
@@ -21,7 +22,8 @@ public sealed class CraftingRecipe : ScriptableObject
 
     public bool IsValid(out string error)
     {
-        if (tier < 1 || craftSeconds <= 0f || float.IsNaN(craftSeconds) || float.IsInfinity(craftSeconds) ||
+        if (tier < 0 || !Enum.IsDefined(typeof(CraftingStationType), stationType) ||
+            craftSeconds <= 0f || float.IsNaN(craftSeconds) || float.IsInfinity(craftSeconds) ||
             output == null || outputCount < 1 || ingredients == null || ingredients.Length == 0)
         {
             error = $"Recipe '{name}' has an invalid tier, duration, output, or ingredient list.";
@@ -54,6 +56,10 @@ public sealed class CraftingRecipe : ScriptableObject
         return recipes;
     }
 
+    public bool CanCraftAt(BlockData station)
+        => tier == 0 ? station == null : station != null &&
+           station.craftingTier >= tier && station.stationType == stationType;
+
     public static CraftingRecipe Resolve(string key)
     {
         if (string.IsNullOrEmpty(key)) throw new InvalidDataException("A crafting job is missing its recipe.");
@@ -83,5 +89,28 @@ public sealed class CraftingRecipe : ScriptableObject
             required[ingredient.item] = checked(count + ingredient.count);
         }
         return required;
+    }
+
+    public bool TryTakeInventoryIngredients(InventorySlot[] inventory, bool consume)
+    {
+        if (!IsValid(out string error)) throw new InvalidOperationException(error);
+        if (inventory == null) throw new ArgumentNullException(nameof(inventory));
+        var needed = RequiredItems();
+        foreach (var slot in inventory)
+            if (slot != null && !slot.IsEmpty && needed.TryGetValue(slot.block, out int count))
+                needed[slot.block] = Math.Max(0, count - slot.count);
+        foreach (int count in needed.Values)
+            if (count > 0) return false;
+        if (!consume) return true;
+        needed = RequiredItems();
+        foreach (var slot in inventory)
+        {
+            if (slot == null || slot.IsEmpty || !needed.TryGetValue(slot.block, out int count)) continue;
+            int amount = Math.Min(count, slot.count);
+            needed[slot.block] -= amount;
+            slot.count -= amount;
+            if (slot.count == 0) slot.Clear();
+        }
+        return true;
     }
 }

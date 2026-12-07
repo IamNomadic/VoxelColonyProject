@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: OakLeaves
   m_EditorClassIdentifier: 
   blockName: OakLeaves
+  isTreePart: 1
+  isTreeLeaf: 1
   isWaterSource: 0
   blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
   blockColor: {r: 0.2084762, g: 0.754717, b: 0.16731933, a: 1}

@@ -36,6 +36,11 @@ public class PlayerMovement : MonoBehaviour
     public float playerRadius = 1f;
     public LayerMask collisionMask;
 
+    [Header("Player Light Aura")]
+    [Min(0f)] public float auraRange = 5f;
+    [Range(0f, 1f)] public float auraBrightness = 0.35f;
+    public Color auraColor = new Color(1f, 0.92f, 0.8f);
+
     // State
     public bool isFlying { get; private set; }
     private Rigidbody rb;
@@ -46,6 +51,7 @@ public class PlayerMovement : MonoBehaviour
     private Vector3 desiredVelocity;
     private Vector3 walkVelocity;
     private float verticalVelocity = 0f;
+    private Light auraLight;
 
     public bool InputLocked { get; set; } = false;
     internal bool TextInputFocused { get; set; }
@@ -56,6 +62,11 @@ public class PlayerMovement : MonoBehaviour
 
     void Awake()
     {
+        var auraObject = new GameObject("Player Light Aura");
+        auraObject.transform.SetParent(transform, false);
+        auraLight = auraObject.AddComponent<Light>();
+        auraLight.type = LightType.Point;
+        auraLight.shadows = LightShadows.None;
         gameMode = GetComponent<GameModeController>();
         if (externalCamera == null && Camera.main != null) externalCamera = Camera.main.transform;
 
@@ -205,7 +216,13 @@ public class PlayerMovement : MonoBehaviour
             verticalVelocity += gravity * dt;
         }
 
-        if (charCtrl.enabled) MoveWalking((walkVelocity + Vector3.up * verticalVelocity) * dt);
+        if (charCtrl.enabled)
+        {
+            Vector3 before = transform.position;
+            MoveWalking((walkVelocity + Vector3.up * verticalVelocity) * dt);
+            Vector3 delta = transform.position - before;
+            PawnSpawner.Instance?.RecordWalkingDistance(new Vector2(delta.x, delta.z).magnitude);
+        }
 
         rb.position = transform.position;
     }
@@ -268,5 +285,26 @@ public class PlayerMovement : MonoBehaviour
     void LateUpdate()
     {
         if (externalCamera != null) externalCamera.position = CameraPosition;
+        UpdateAura();
+    }
+
+    private void UpdateAura()
+    {
+        Vector3 position = CameraPosition;
+        float range = Mathf.Max(0f, auraRange);
+        float brightness = Mathf.Clamp01(auraBrightness);
+        auraLight.transform.position = position;
+        auraLight.range = range;
+        auraLight.intensity = brightness;
+        auraLight.color = auraColor;
+        auraLight.enabled = range > 0f && brightness > 0f;
+        Shader.SetGlobalVector("_PlayerAura", new Vector4(position.x, position.y, position.z, range));
+        Shader.SetGlobalFloat("_PlayerAuraBrightness", brightness);
+    }
+
+    void OnDisable()
+    {
+        if (auraLight != null) auraLight.enabled = false;
+        Shader.SetGlobalFloat("_PlayerAuraBrightness", 0f);
     }
 }

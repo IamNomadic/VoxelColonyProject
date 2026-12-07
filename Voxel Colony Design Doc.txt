@@ -1,0 +1,193 @@
+VOXEL COLONY DESIGN DOC
+
+Voxel Colony is a RimWorld-style colony simulation set in a Minecraft-style voxel world. The player can plan and build large, expansive bases by assigning work to pawns, or take direct control of a pawn to explore and work in first person.
+
+World Loading
+
+The world is made up of cubic chunks. Each chunk is an 8x8x8 area, rather than a column that extends the full height of the world.
+
+Chunks load around pawns instead of the player’s camera. In commander mode, the player can fly around and explore the loaded area, but new chunks are revealed by moving pawns through the world. Unloaded chunks are covered by fog that fades as chunks load and unload.
+
+World Generation Style
+
+The world is not intended to be realistic. The generation should create a vast and chaotic landscape with a wide range of terrain shapes. Biomes can be flat and expansive, small and mountainous, or somewhere in between.
+
+Each biome has a general identity, but one region should not look exactly like another region of the same type. Mountain biomes tend to be more mountainous, for example, while still allowing variation in height and terrain shape.
+
+The world also contains underground caves and winding tunnels that pawns can discover and mine through.
+
+Biomes
+
+- Forest
+   - Blocks
+      - Grass and dirt top layers
+      - Oak trees
+   - Peaceful Creatures
+      - White-tailed deer
+- Desert
+   - Blocks
+      - Sand
+      - Cactus
+   - Peaceful Creatures
+      - Jackrabbit
+- Mountains
+   - Blocks
+      - Snow and dirt top layers
+      - Spruce trees
+   - Peaceful Creatures
+      - Bighorn sheep
+- Barren
+   - Blocks
+      - Stone
+
+Pawns
+
+Pawns are the main way the player interacts with the world. In commander mode, the player can select and direct multiple pawns, assign them work, manage their inventories, and create zones that control their behavior.
+
+The player can also take control of a pawn in first person. When possession ends, the pawn returns to its own behavior and can continue its assigned work.
+
+Pawn Stats
+
+Pawns have various stats.
+
+- Health
+   - Health decreases when a pawn takes damage. A pawn dies when its health reaches zero.
+- Hunger
+   - Hunger decreases over time. When hunger is empty, the pawn begins to lose health.
+   - Food restores hunger. Some foods can also affect how quickly hunger drains or keep a full hunger bar from draining for a period of time.
+
+Pawn Inventory
+
+Each pawn has its own inventory for carrying blocks, food, and tools. Mined blocks can be collected as item drops and stored in an inventory.
+
+The player can view and organize pawn inventories in commander mode. Items can be transferred between pawns by assigning a pawn to bring a stack to another pawn.
+
+Pawn Settings
+
+Pawns have a settings menu that can be used to customize their behavior.
+
+- Collect visible dropped items while idle
+- Collect mining drops after each block, after an entire order, or not automatically
+- Return to an assigned home zone while idle
+- Set priorities for different types of work
+
+Commander Mode
+
+Commander mode gives the player a flying view of the loaded world. The player can select individual pawns or multiple pawns and assign them work.
+
+To create an area order or zone, the player selects its type and marks a rough area in the world. The area can then be adjusted and pawns can be assigned through the management menu.
+
+Orders can be reviewed and adjusted as the colony works. The player can change worker assignments, view progress, or cancel remaining work.
+
+Work Orders
+
+- Mining
+   - The player can designate an area for pawns to mine. Removed blocks produce drops that can be collected.
+- Placing
+   - The player can designate an area for pawns to fill with a chosen block. Builders use materials from their own inventories.
+- Moving
+   - The player can direct selected pawns to move to a location.
+- Hunting
+   - The player can designate a hunting area or mark individual wildlife for a pawn to hunt. Hunted animals provide meat.
+- Chopping Trees
+   - The player can create a tree-chopping zone and assign pawns to harvest natural trees within it.
+- Growing
+   - The player can assign pawns to prepare soil, plant crops, and harvest food in a grow zone.
+- Crafting
+   - The player can create orders at stations for pawns to make items or prepare food.
+
+Work Priorities
+
+The player can set how each pawn prioritizes hunting, mining, building, chopping trees, growing, and crafting. Priorities range from 1 to 4, with 1 being the highest, or a type of work can be turned off.
+
+Pawns work on higher-priority tasks first and move on to other work when a task is unavailable. The player can manage these priorities through the Work menu or an individual pawn’s settings. Direct commands take priority over automatic work.
+
+Mining and placing areas can also be given priorities so the player can control which areas pawns work on first.
+
+Zones
+
+Zones help the player organize pawns and control where they travel.
+
+- Home Zone
+   - Assigned pawns can return here while idle.
+- Allowed Zone
+   - Assigned pawns are restricted to designated areas.
+- Avoid Zone
+   - Assigned pawns avoid these areas when possible, but can pass through them if needed.
+- Impassable Zone
+   - Assigned pawns do not intentionally travel through these areas.
+- Grow Zone
+   - Assigned pawns grow and harvest selected crops. A zone can contain one crop or a mixture of crops.
+
+Zones can be named, resized, assigned to pawns, and removed. Their colors and visibility can be adjusted to make them easier to distinguish.
+
+Farming
+
+Pawns can grow wheat, carrots, and lettuce to provide food for the colony. Crops are planted from seeds on tilled soil and pass through several stages before they are ready to harvest.
+
+Assigned pawns prepare exposed dirt and grass in a grow zone, plant seeds from their inventories, and return to harvest mature crops. Tilling grass provides seeds to begin growing. Pawns can prepare soil by hand, but using a hoe makes the work faster.
+
+The player can select multiple crops for the same zone. Pawns spread the selected crops across the growing area and use another selected crop when seeds for one are unavailable.
+
+Grow zones remain in place so pawns can continue harvesting and replanting. The player can have crops harvested as they mature or wait until the whole plot is mature before harvesting. Mature crops provide produce and seeds, while immature crops only return a seed.
+
+Crafting
+
+Pawns can be assigned to craft items at crafting stations. Recipes require specific ingredients, take time to complete, and must be made at a station with a suitable tier.
+
+Basic items, including crafting tables, campfire stations, and torches, can be made by hand. Crafting tables allow pawns to turn logs into planks, make tools, and turn wheat into bread.
+
+Each station has a list of work orders. The player can request a set number of an item, have pawns maintain a supply, or leave an order running continuously.
+
+An order for a set quantity counts down as items are made and stops when it is complete. A persistent order keeps its target quantity and begins production again when the supply falls to a smaller restart quantity chosen by the player. For example, pawns can keep a supply of 20 bread and begin making more when only 5 remain, continuing until the supply reaches 20 again.
+
+The player can change the order of work at a station, suspend orders, remove them, or restrict an order to a particular pawn. Pawns work through available orders according to their crafting priority and skip orders they cannot currently complete. Only one pawn can claim a station at a time.
+
+Maintained supplies count items carried by living colonists and loose items in the world. Crafting ingredients come from nearby colonist inventories. Recipes finish in whole batches, so the final batch can produce more than the requested amount.
+
+Cooking
+
+Pawns can prepare food at campfire stations using the same work order system as crafting tables. Campfires can roast meat from hunted animals and carrots grown by the colony, while wheat can be made into bread at a crafting table.
+
+Prepared food restores more hunger than the raw ingredients and can keep pawns full for a period of time. Campfires do not currently require additional fuel.
+
+Tools and Blocks
+
+Blocks can be mined and placed to reshape the world and construct buildings. Different blocks take different amounts of time to mine.
+
+- Pickaxes, axes, and shovels are suited to different materials.
+- Using a preferred tool can make mining faster.
+- Tools have durability and wear out with use.
+- Hoes make preparing soil for farming faster.
+
+Placed torches and campfires provide light for the colony. Light fades with distance and is blocked by solid, opaque blocks.
+
+Wildlife
+
+Peaceful wildlife can be found in different biomes. Wildlife includes white-tailed deer, bighorn sheep, and jackrabbits. Pawns can hunt animals for meat.
+
+Pawn Possession/Survival Mode
+
+When the player possesses a pawn, they take over its first-person perspective and gain access to its inventory.
+
+While controlling a pawn, the player can move through the world, mine blocks, place blocks, collect and drop items, use tools, and eat food. The player can also attack nearby creatures.
+
+The player can also prepare soil with a hoe, plant seeds, and harvest crops while controlling a pawn.
+
+Time
+
+The world has a day and night cycle. The player can pause the simulation or run it at normal or increased speed while managing the colony.
+
+The sun and moon move across the sky, with lighting and sky colors changing through the day and night.
+
+Weather
+
+Rain brings changing clouds, haze, and darker skies. Storms gradually build up and fade away as time passes.
+
+Weather is currently visual and does not affect crops or pawn behavior.
+
+Saving and Loading
+
+The player can save and return to the colony with its terrain changes, pawn inventories, settings, zones, and assigned work preserved.
+
+Crops retain their growth progress, and stations retain their work orders, remaining quantities, stock targets, and unfinished crafting progress.

@@ -38,12 +38,28 @@ internal sealed class ChunkStreamingFog : IDisposable
     private Color previousBackground;
     private UniversalAdditionalCameraData cameraData;
     private CameraOverrideOption previousDepthOption;
+    private static readonly Unity.Profiling.ProfilerMarker DrawMarker =
+        new Unity.Profiling.ProfilerMarker("ChunkStreamingFog.Draw");
+    private static readonly Unity.Profiling.ProfilerMarker RebuildMarker =
+        new Unity.Profiling.ProfilerMarker("ChunkStreamingFog.Rebuild");
+    private static readonly Unity.Profiling.ProfilerMarker UploadMarker =
+        new Unity.Profiling.ProfilerMarker("ChunkStreamingFog.BufferUpload");
+    private static readonly int ChunkSizeId = Shader.PropertyToID("_ChunkSize");
+    private static readonly int EncroachmentId = Shader.PropertyToID("_Encroachment");
+    private static readonly int OpaqueDepthId = Shader.PropertyToID("_OpaqueDepth");
+    private static readonly int FogTimeId = Shader.PropertyToID("_FogTime");
+    private static readonly int FogColorId = Shader.PropertyToID("_FogColor");
+    private static readonly int LoadedChunksId = Shader.PropertyToID("_LoadedChunks");
+    private static readonly int ChunkMaskId = Shader.PropertyToID("_ChunkMask");
+    private static readonly int BoundsMinId = Shader.PropertyToID("_ChunkBoundsMin");
+    private static readonly int BoundsMaxId = Shader.PropertyToID("_ChunkBoundsMax");
 
     internal void Draw(Camera camera, Dictionary<Vector3Int, Chunk> chunks,
         Dictionary<Vector3Int, ChunkFogTransition> transitions, int chunkRevision,
         int chunkSize, Color color, float encroachment, float opaqueDepth, float time)
     {
         if (camera == null || unavailable) return;
+        using var marker = DrawMarker.Auto();
         if (material == null)
         {
             var shader = Resources.Load<Shader>("StreamingFog");
@@ -70,7 +86,7 @@ internal sealed class ChunkStreamingFog : IDisposable
             previousDepthOption = cameraData.requiresDepthOption;
             cameraData.requiresDepthOption = CameraOverrideOption.On;
         }
-        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.clearFlags = CameraClearFlags.Skybox;
         camera.backgroundColor = new Color(color.r, color.g, color.b, 1f);
 
         if (revision != chunkRevision)
@@ -80,12 +96,12 @@ internal sealed class ChunkStreamingFog : IDisposable
         }
         if (!hasReadyChunks) return;
 
-        material.SetFloat("_ChunkSize", chunkSize);
-        material.SetFloat("_Encroachment", encroachment);
-        material.SetFloat("_OpaqueDepth", opaqueDepth);
-        material.SetFloat("_FogTime", time);
+        material.SetFloat(ChunkSizeId, chunkSize);
+        material.SetFloat(EncroachmentId, encroachment);
+        material.SetFloat(OpaqueDepthId, opaqueDepth);
+        material.SetFloat(FogTimeId, time);
         // Use the same color-space conversion as URP's camera clear.
-        material.SetVector("_FogColor", CoreUtils.ConvertSRGBToActiveColorSpace(camera.backgroundColor));
+        material.SetVector(FogColorId, CoreUtils.ConvertSRGBToActiveColorSpace(camera.backgroundColor));
         var transform = camera.transform;
         var matrix = Matrix4x4.TRS(transform.position + transform.forward * (camera.nearClipPlane + 0.1f),
             transform.rotation, Vector3.one);
@@ -96,14 +112,15 @@ internal sealed class ChunkStreamingFog : IDisposable
     private void Rebuild(Dictionary<Vector3Int, Chunk> chunks,
         Dictionary<Vector3Int, ChunkFogTransition> transitions)
     {
+        using var marker = RebuildMarker.Auto();
         int capacity = Mathf.NextPowerOfTwo(Mathf.Max(2, chunks.Count * 2));
         if (slots == null || slots.Length < capacity)
         {
             buffer?.Release();
             slots = new Slot[capacity];
             buffer = new ComputeBuffer(capacity, sizeof(int) * 4 + sizeof(float) * 4);
-            material.SetBuffer("_LoadedChunks", buffer);
-            material.SetFloat("_ChunkMask", capacity - 1);
+            material.SetBuffer(LoadedChunksId, buffer);
+            material.SetFloat(ChunkMaskId, capacity - 1);
         }
         else Array.Clear(slots, 0, slots.Length);
 
@@ -126,11 +143,14 @@ internal sealed class ChunkStreamingFog : IDisposable
                 transition = transitions.TryGetValue(cell, out var fade) ? fade.Parameters : Vector4.zero
             };
         }
-        buffer.SetData(slots);
+        using (UploadMarker.Auto())
+        using (VoxelPerformance.Measure(VoxelCost.FogUpload))
+            buffer.SetData(slots);
+        VoxelPerformance.Count(VoxelWork.FogUploadBytes, (long)slots.Length * 32);
         if (hasReadyChunks)
         {
-            material.SetVector("_ChunkBoundsMin", (Vector3)min);
-            material.SetVector("_ChunkBoundsMax", (Vector3)(max + Vector3Int.one));
+            material.SetVector(BoundsMinId, (Vector3)min);
+            material.SetVector(BoundsMaxId, (Vector3)(max + Vector3Int.one));
         }
     }
 

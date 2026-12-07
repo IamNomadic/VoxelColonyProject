@@ -329,6 +329,7 @@ public class Mode_Scanner : IGameMode
             info = $"Size: <color={c}>{b.size.x}</color> (Must be 8 or 16)";
         }
 
+        GUI.Box(new Rect(10, Screen.height - 78, Mathf.Min(420f, Screen.width - 20f), 68), "");
         GUI.Label(new Rect(20, Screen.height - 70, 400, 30), $"<b>{mode} MODE</b>");
         GUI.Label(new Rect(20, Screen.height - 50, 400, 30), info);
     }

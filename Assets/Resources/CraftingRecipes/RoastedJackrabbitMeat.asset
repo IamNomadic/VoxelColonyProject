@@ -1,0 +1,15 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a9c5e06113946fc8c34f09756e2dbcb, type: 3}
+  m_Name: RoastedJackrabbitMeat
+  tier: 1
+  stationType: 1
+  craftSeconds: 5
+  ingredients:
+  - item: {fileID: 11400000, guid: ed4f2516529b4b818e2aa5d9164010ae, type: 2}
+    count: 1
+  output: {fileID: 11400000, guid: e8c10000000040008000000000000008, type: 2}
+  outputCount: 1

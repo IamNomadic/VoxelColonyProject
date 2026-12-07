@@ -1,0 +1,16 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a9c5e06113946fc8c34f09756e2dbcb, type: 3}
+  m_Name: CampfireSpruce
+  tier: 0
+  craftSeconds: 5
+  ingredients:
+  - item: {fileID: 11400000, guid: b6ed3d4302776684ab8335a4ba456865, type: 2}
+    count: 3
+  - item: {fileID: 11400000, guid: d0c417f1261d8e54bbd3e0f09f75e11b, type: 2}
+    count: 3
+  output: {fileID: 11400000, guid: e8c1000000004000800000000000000b, type: 2}
+  outputCount: 1

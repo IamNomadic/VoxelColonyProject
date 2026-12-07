@@ -13,6 +13,12 @@ MonoBehaviour:
   m_Name: Grass
   m_EditorClassIdentifier: 
   blockName: Grass
+  grassDirt: {fileID: 11400000, guid: 735cff619ddc5f446b3b42d2250e0622, type: 2}
+  tilledBlock: {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501002, type: 2}
+  tillingSeeds:
+  - {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501003, type: 2}
+  - {fileID: 11400000, guid: a1178159b9c446e9a0a1d3c6de501004, type: 2}
+  - {fileID: 11400000, guid: e8c10000000040008000000000000002, type: 2}
   isWaterSource: 0
   blockMaterial: {fileID: -876546973899608171, guid: fda373b4279e9a043b85194591a0fda2, type: 3}
   blockColor: {r: 0.33895844, g: 0.6415094, b: 0.2753649, a: 1}

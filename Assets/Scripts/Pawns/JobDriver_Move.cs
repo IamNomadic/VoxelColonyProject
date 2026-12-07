@@ -2,6 +2,8 @@ using UnityEngine;
 
 public class JobDriver_Move : JobDriver
 {
+    private static readonly Unity.Profiling.ProfilerMarker MovePathMarker =
+        new Unity.Profiling.ProfilerMarker("PawnPath.MoveRequest");
     public override void Execute(float simDeltaTime)
     {
         if (pawn.LogicalGridPos == job.TargetGrid || !pawn.AllowsPathCell(job.TargetGrid))
@@ -14,7 +16,8 @@ public class JobDriver_Move : JobDriver
 
         if (currentPath == null)
         {
-            currentPath = VoxelPathHelper.FindPath(pawn.World, pawn.LogicalGridPos, job.TargetGrid, pawn: pawn);
+            using var marker = MovePathMarker.Auto();
+            if (!RequestPath(job.TargetGrid, 0, () => VoxelPathHelper.BeginPath(pawn, job.TargetGrid), out currentPath)) return;
             pathIndex = 0;
 
             // If the path is empty, we are physically as close as we can get but still blocked
@@ -24,15 +27,13 @@ public class JobDriver_Move : JobDriver
                 IsFinished = true;
                 return;
             }
+
         }
 
         if (pathIndex < currentPath.Count)
         {
-            Vector3Int nextStep = currentPath[pathIndex];
-
-            if (pawn.AllowsPathCell(nextStep) && VoxelPathHelper.IsWalkable(pawn.World, nextStep))
+            if (VoxelPathHelper.TryStartPathStep(pawn, currentPath, pathIndex))
             {
-                pawn.StartMovingTo(nextStep);
                 pathIndex++;
             }
             else

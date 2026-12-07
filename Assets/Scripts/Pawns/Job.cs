@@ -9,6 +9,17 @@ public enum JobDef
     Place,
     Trade,
     Hunt,
+    Craft,
+    Grow
+}
+
+public enum PawnWorkType
+{
+    Hunt,
+    Mine,
+    Build,
+    ChopTrees,
+    Grow,
     Craft
 }
 
@@ -23,6 +34,9 @@ public class Job
     public int BuildPhase = 0;
     public int MiningOrderId;
     public ColonyWorkOrder WorkOrder { get; internal set; }
+    internal PawnZone TreeZone;
+    internal PawnZone GrowZone;
+    internal bool HarvestCrop;
     public float MiningProgress { get; set; }
     public BlockData MiningProgressBlock { get; set; }
     internal Pawn TradeRecipient;
@@ -32,6 +46,7 @@ public class Job
     internal bool ManualHunt;
     internal CraftingRecipe Recipe;
     internal BlockData CraftStation;
+    internal CraftingBill Bill;
 
     public Job(JobDef def, Vector3Int targetGrid = default, BlockData blockToPlace = null, int buildOrder = 0, int buildPlanId = 0, int buildPhase = 0)
     {

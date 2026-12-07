@@ -20,8 +20,14 @@ public class VoxelTickManager : MonoBehaviour
     private float timer;
     private readonly List<Chunk> tickChunks = new List<Chunk>();
     private readonly System.Diagnostics.Stopwatch tickBudget = new System.Diagnostics.Stopwatch();
+    private readonly HashSet<Vector3Int> leafVisited = new HashSet<Vector3Int>();
+    private readonly Queue<(Vector3Int cell, int distance)> leafPending = new Queue<(Vector3Int cell, int distance)>();
     private int nextChunk;
     private static readonly ProfilerMarker TickMarker = new ProfilerMarker("VoxelTickManager.RandomTickSlice");
+    private static readonly ProfilerMarker LeafDecayMarker = new ProfilerMarker("VoxelTickManager.LeafDecay");
+    public int EligibleChunkCount { get; private set; }
+    public int LastCycleSampleCount { get; private set; }
+    private int cycleSampleCount;
 
     void Awake()
     {
@@ -30,7 +36,7 @@ public class VoxelTickManager : MonoBehaviour
 
     void Start()
     {
-        if (world == null) world = FindObjectOfType<VoxelWorld>();
+        if (world == null) world = FindFirstObjectByType<VoxelWorld>();
     }
 
     void Update()
@@ -53,7 +59,9 @@ public class VoxelTickManager : MonoBehaviour
             if (timer < tickRate) return;
             timer = 0f;
             foreach (var chunk in world.ActiveChunks)
-                if (chunk != null && chunk.HasBlocks && chunk.MeshRevision > 0) tickChunks.Add(chunk);
+                if (chunk != null && chunk.HasTickingBlocks && chunk.MeshRevision > 0) tickChunks.Add(chunk);
+            EligibleChunkCount = tickChunks.Count;
+            cycleSampleCount = 0;
         }
 
         using (TickMarker.Auto()) DoRandomTickSlice(BlockManager.Instance);
@@ -66,11 +74,12 @@ public class VoxelTickManager : MonoBehaviour
         while (nextChunk < tickChunks.Count)
         {
             Chunk chunk = tickChunks[nextChunk++];
-            if (chunk != null && chunk.HasBlocks &&
+            if (chunk != null && chunk.HasTickingBlocks &&
                 world.GetChunkByCoord(chunk.chunkCoord.x, chunk.chunkCoord.y, chunk.chunkCoord.z) == chunk)
             {
                 for (int i = 0; i < randomTicksPerChunk; i++)
                 {
+                    cycleSampleCount++;
                     int x = Random.Range(0, chunk.Size);
                     int y = Random.Range(0, chunk.Size);
                     int z = Random.Range(0, chunk.Size);
@@ -78,7 +87,15 @@ public class VoxelTickManager : MonoBehaviour
                     if (id == 0) continue;
 
                     BlockData block = manager.GetBlockData(id);
-                    if (block != null && block.isGrowable) AttemptGrowth(chunk, x, y, z, block);
+                    if (block == null) continue;
+                    if (block.isGrowable) AttemptGrowth(chunk, x, y, z, block);
+                    if (block.grassDirt != null)
+                        AttemptGrassTick(chunk.chunkCoord * chunk.Size + new Vector3Int(x, y, z), block);
+                    if (block.isTreeLeaf && chunk.GetBlockOrigin(x, y, z) == BlockOrigin.Natural)
+                    {
+                        using (LeafDecayMarker.Auto())
+                            AttemptLeafDecay(chunk.chunkCoord * chunk.Size + new Vector3Int(x, y, z));
+                    }
                 }
             }
             if (tickBudget.Elapsed.TotalMilliseconds >= budget) break;
@@ -86,9 +103,87 @@ public class VoxelTickManager : MonoBehaviour
 
         if (nextChunk == tickChunks.Count)
         {
+            LastCycleSampleCount = cycleSampleCount;
             tickChunks.Clear();
             nextChunk = 0;
         }
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    private static readonly Vector3Int[] LeafNeighbors =
+    {
+        Vector3Int.up, Vector3Int.down, Vector3Int.left, Vector3Int.right,
+        Vector3Int.forward, Vector3Int.back
+    };
+
+    private bool TryGetGrassCover(Vector3Int cell, out bool covered)
+    {
+        covered = false;
+        Vector3Int above = cell + Vector3Int.up;
+        if (above.y >= Chunk.WORLD_HEIGHT) return true;
+        if (!world.IsBlockPositionLoaded(above)) return false;
+        BlockData block = world.GetBlock(above);
+        covered = WorldTileLighting.BlocksLight(block) || (block != null && block.isLiquid);
+        return true;
+    }
+
+    private void AttemptGrassTick(Vector3Int cell, BlockData grass)
+    {
+        if (!world.IsBlockPositionLoaded(cell) || world.GetBlock(cell) != grass ||
+            !TryGetGrassCover(cell, out bool covered)) return;
+        if (covered)
+        {
+            world.ModifyBlock(cell, grass.grassDirt, world.GetBlockOrigin(cell));
+            return;
+        }
+
+        var target = cell + new Vector3Int(Random.Range(-1, 2), Random.Range(-1, 2), Random.Range(-1, 2));
+        TrySpreadGrass(cell, target, grass);
+    }
+
+    private void TrySpreadGrass(Vector3Int source, Vector3Int target, BlockData grass)
+    {
+        if (!world.IsBlockPositionLoaded(source) || world.GetBlock(source) != grass ||
+            !TryGetGrassCover(source, out bool sourceCovered) || sourceCovered ||
+            !world.IsBlockPositionLoaded(target) || world.GetBlock(target) != grass.grassDirt ||
+            !TryGetGrassCover(target, out bool targetCovered) || targetCovered) return;
+        world.ModifyBlock(target, grass, world.GetBlockOrigin(target));
+    }
+
+    private void AttemptLeafDecay(Vector3Int start)
+    {
+        var leaf = world.GetBlock(start);
+        if (leaf == null || !leaf.isTreeLeaf || world.GetBlockOrigin(start) != BlockOrigin.Natural) return;
+        const int supportDistance = 6;
+        leafVisited.Clear();
+        leafPending.Clear();
+        leafVisited.Add(start);
+        leafPending.Enqueue((start, 0));
+        bool incomplete = false;
+        while (leafPending.Count > 0)
+        {
+            var entry = leafPending.Dequeue();
+            if (entry.distance == supportDistance) continue;
+            foreach (var direction in LeafNeighbors)
+            {
+                var next = entry.cell + direction;
+                if (next.y < 0 || next.y >= Chunk.WORLD_HEIGHT || !leafVisited.Add(next)) continue;
+                if (!world.IsBlockPositionLoaded(next))
+                {
+                    incomplete = true;
+                    continue;
+                }
+                var block = world.GetBlock(next);
+                if (block == null || !block.isTreePart) continue;
+                if (!block.isTreeLeaf) return;
+                leafPending.Enqueue((next, entry.distance + 1));
+            }
+        }
+        if (!incomplete) world.ModifyBlock(start, null, BlockOrigin.Natural);
     }
 
     void AttemptGrowth(Chunk chunk, int lx, int ly, int lz, BlockData plant)
@@ -100,6 +195,16 @@ public class VoxelTickManager : MonoBehaviour
 
         // Roll probability
         if (Random.value > plant.growthChance) return;
+
+        if (plant.growsIntoBlock != null)
+        {
+            var cell = new Vector3Int(wx, wy, wz);
+            if (!world.IsBlockPositionLoaded(cell + Vector3Int.down) ||
+                (plant.growsOn != null && world.GetBlock(cell + Vector3Int.down) != plant.growsOn)) return;
+            if (!world.TryModifyBlock(cell, plant.growsIntoBlock, out string error))
+                Debug.LogWarning($"Crop growth failed: {error}", this);
+            return;
+        }
 
         // 1. Structure Growth (Sapling -> Tree)
         if (plant.growsIntoStructure != null)
@@ -159,7 +264,7 @@ public class VoxelTickManager : MonoBehaviour
                 BlockData aboveFinal = world.GetBlock(new Vector3(wx, currentY + 1, wz));
                 if (aboveFinal == null)
                 {
-                    world.ModifyBlock(new Vector3(wx, currentY + 1, wz), plant);
+                    world.ModifyBlock(new Vector3(wx, currentY + 1, wz), plant, BlockOrigin.Natural);
                 }
             }
         }
